@@ -1444,13 +1444,15 @@ func TestSendInvoiceEmailChanged(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	client := New(Config{BaseURL: srv.URL, Username: "user", Password: "pass"})
+	// LISTMONK_TEMPLATE_ID belongs to other mails; the notice must not use it.
+	client := New(Config{BaseURL: srv.URL, Username: "user", Password: "pass", TemplateID: 42})
 	if err := client.SendInvoiceEmailChanged(context.Background(), "alice@example.com", "billing@acme.com"); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
 	var parsed struct {
 		SubscriberEmail string `json:"subscriber_email"`
+		TemplateID      int    `json:"template_id"`
 		Body            string `json:"body"`
 	}
 	if err := json.Unmarshal(receivedRaw, &parsed); err != nil {
@@ -1459,13 +1461,10 @@ func TestSendInvoiceEmailChanged(t *testing.T) {
 	if parsed.SubscriberEmail != "alice@example.com" {
 		t.Errorf("expected the notice to go to the old address, got %q", parsed.SubscriberEmail)
 	}
+	if parsed.TemplateID != 0 {
+		t.Errorf("expected no Listmonk template, got %d", parsed.TemplateID)
+	}
 	if !strings.Contains(parsed.Body, "billing@acme.com") {
 		t.Errorf("expected the body to name the new address, got %q", parsed.Body)
 	}
 }
-
-// The server hands the email client to billing through a type assertion, so a
-// drifted signature would silently stop the notice.
-var _ interface {
-	SendInvoiceEmailChanged(ctx context.Context, oldEmail, newEmail string) error
-} = (*Client)(nil)

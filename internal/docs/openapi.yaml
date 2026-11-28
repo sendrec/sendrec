@@ -5756,7 +5756,7 @@ paths:
     get:
       tags: [Organizations]
       summary: Get organization billing info
-      description: Returns the billing and subscription details for the organization. Any member can view billing info.
+      description: Returns the billing and subscription details for the organization. Any member can view the plan; only owners get the invoice email and portal link.
       operationId: getOrganizationBilling
       security:
         - bearerAuth: []

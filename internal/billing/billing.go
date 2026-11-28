@@ -91,9 +91,22 @@ type SubscriptionInfo struct {
 }
 
 type Customer struct {
+	ID        string `json:"id"`
 	PortalURL string `json:"portal_url"`
 	// Email is where Creem sends receipts and invoices.
 	Email string `json:"email"`
+}
+
+// UnmarshalJSON accepts both forms Creem documents for a subscription's
+// customer: the expanded object, or just its ID.
+func (c *Customer) UnmarshalJSON(data []byte) error {
+	var id string
+	if json.Unmarshal(data, &id) == nil {
+		*c = Customer{ID: id}
+		return nil
+	}
+	type expanded Customer
+	return json.Unmarshal(data, (*expanded)(c))
 }
 
 // GetCustomerEmail returns where Creem currently sends the customer's receipts
@@ -123,8 +136,12 @@ func (c *Client) GetCustomerEmail(ctx context.Context, customerID string) (strin
 	return customer.Email, nil
 }
 
-// ErrEmailTaken means another Creem customer in the store already uses the email.
-var ErrEmailTaken = errors.New("email already used by another customer")
+var (
+	// ErrEmailTaken means another Creem customer in the store already uses the email.
+	ErrEmailTaken = errors.New("email already used by another customer")
+	// ErrEmailRejected means Creem refused the address itself.
+	ErrEmailRejected = errors.New("email rejected by creem")
+)
 
 type updateCustomerRequest struct {
 	CustomerID string `json:"customer_id"`
@@ -153,8 +170,11 @@ func (c *Client) UpdateCustomerEmail(ctx context.Context, customerID, email stri
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	if resp.StatusCode == http.StatusConflict {
+	switch resp.StatusCode {
+	case http.StatusConflict:
 		return "", ErrEmailTaken
+	case http.StatusBadRequest:
+		return "", ErrEmailRejected
 	}
 	if resp.StatusCode != http.StatusOK {
 		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))

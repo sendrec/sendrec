@@ -47,6 +47,35 @@ describe("InvoiceEmailField", () => {
     expect(await screen.findByText("that email already belongs to another billing account")).toBeInTheDocument();
   });
 
+  it("doesn't claim success without a confirmed address", async () => {
+    mockApiFetch.mockResolvedValue(undefined);
+    render(<InvoiceEmailField endpoint="/api/settings/billing/invoice-email" email="owner@acme.com" />);
+
+    const input = screen.getByLabelText("Invoice email");
+    await userEvent.clear(input);
+    await userEvent.type(input, "billing@acme.com");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByText("Failed to update invoice email")).toBeInTheDocument();
+    expect(screen.queryByText(/Invoices will go to/)).not.toBeInTheDocument();
+  });
+
+  it("locks the field while saving", async () => {
+    let resolve: (v: unknown) => void = () => {};
+    mockApiFetch.mockReturnValue(new Promise((r) => { resolve = r; }));
+    render(<InvoiceEmailField endpoint="/api/settings/billing/invoice-email" email="owner@acme.com" />);
+
+    const input = screen.getByLabelText("Invoice email");
+    await userEvent.clear(input);
+    await userEvent.type(input, "billing@acme.com");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(input).toBeDisabled();
+    resolve({ invoiceEmail: "billing@acme.com" });
+    expect(await screen.findByText("Invoices will go to billing@acme.com.")).toBeInTheDocument();
+    expect(input).toBeEnabled();
+  });
+
   it("disables Save until the address changes", () => {
     render(<InvoiceEmailField endpoint="/api/settings/billing/invoice-email" email="owner@acme.com" />);
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();

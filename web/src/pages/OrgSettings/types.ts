@@ -32,7 +32,7 @@ export interface OrgBilling {
   plan: string;
   subscriptionStatus?: string;
   portalUrl?: string;
-  invoiceEmail?: string;
+  invoiceEmail?: string | null;
 }
 
 export interface SsoConfig {

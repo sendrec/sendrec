@@ -18,6 +18,8 @@ import (
 	pgx "github.com/jackc/pgx/v5"
 	"github.com/pashagolub/pgxmock/v6"
 	"github.com/sendrec/sendrec/internal/auth"
+	"github.com/sendrec/sendrec/internal/billing"
+	"github.com/sendrec/sendrec/internal/email"
 	"github.com/sendrec/sendrec/internal/server"
 )
 
@@ -1649,3 +1651,7 @@ func TestGenericOIDCProviderIsListedWithDisplayName(t *testing.T) {
 		t.Errorf("Location = %q, want the oidc callback as redirect_uri", loc)
 	}
 }
+
+// server.New hands the email client to billing through a type assertion, so a
+// drifted signature would silently stop the invoice-email notice.
+var _ billing.InvoiceEmailNotifier = (*email.Client)(nil)

@@ -791,15 +791,14 @@ func (c *Client) SendInvoiceEmailChanged(ctx context.Context, toEmail, newEmail 
 		return err
 	}
 
+	// No Listmonk template: LISTMONK_TEMPLATE_ID is shaped for other mails, and
+	// a template would replace this body.
 	tx := txRequest{
 		SubscriberEmail: toEmail,
 		Data:            map[string]any{"newEmail": newEmail},
 		ContentType:     "html",
 		subject:         subject,
 		Body:            body,
-	}
-	if c.config.TemplateID != 0 {
-		tx.TemplateID = c.config.TemplateID
 	}
 
 	return c.sendTx(ctx, tx)

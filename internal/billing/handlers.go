@@ -240,7 +240,7 @@ type billingResponse struct {
 
 func (h *Handlers) GetBilling(w http.ResponseWriter, r *http.Request) {
 	userID := auth.UserIDFromContext(r.Context())
-	h.fetchAndWriteBilling(w, r, userEntity(userID), true)
+	h.fetchAndWriteBilling(w, r, userEntity(userID), true, true)
 }
 
 func (h *Handlers) GetOrgBilling(w http.ResponseWriter, r *http.Request) {
@@ -257,12 +257,14 @@ func (h *Handlers) GetOrgBilling(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.fetchAndWriteBilling(w, r, orgEntity(orgID), false)
+	// Members see the plan; the billing contact and portal link are the owner's.
+	h.fetchAndWriteBilling(w, r, orgEntity(orgID), false, memberRole == "owner")
 }
 
 // fetchAndWriteBilling retrieves billing info for the entity and writes a billingResponse.
-// includeSubscriptionID controls whether the subscriptionId field is populated in the response.
-func (h *Handlers) fetchAndWriteBilling(w http.ResponseWriter, r *http.Request, entity billingEntity, includeSubscriptionID bool) {
+// includeSubscriptionID controls whether the subscriptionId field is populated in the response;
+// includeContact controls the invoice email and portal link.
+func (h *Handlers) fetchAndWriteBilling(w http.ResponseWriter, r *http.Request, entity billingEntity, includeSubscriptionID, includeContact bool) {
 	var plan string
 	var subscriptionID *string
 	var customerID *string
@@ -287,11 +289,8 @@ func (h *Handlers) fetchAndWriteBilling(w http.ResponseWriter, r *http.Request, 
 		if err != nil {
 			slog.Error("failed to get subscription info", "error", err, "entity", entity.entityID)
 		} else {
-			if info.Customer.PortalURL != "" {
-				resp.PortalURL = &info.Customer.PortalURL
-			}
-			if info.Customer.Email != "" {
-				resp.InvoiceEmail = &info.Customer.Email
+			if includeContact {
+				h.fillBillingContact(r.Context(), &resp, info.Customer, customerID, entity)
 			}
 			if info.Status != "" {
 				resp.SubscriptionStatus = &info.Status
@@ -300,6 +299,23 @@ func (h *Handlers) fetchAndWriteBilling(w http.ResponseWriter, r *http.Request, 
 	}
 
 	httputil.WriteJSON(w, http.StatusOK, resp)
+}
+
+func (h *Handlers) fillBillingContact(ctx context.Context, resp *billingResponse, customer Customer, customerID *string, entity billingEntity) {
+	if customer.PortalURL != "" {
+		resp.PortalURL = &customer.PortalURL
+	}
+	email := customer.Email
+	// Creem may return the customer as a bare ID, without the email.
+	if email == "" && customerID != nil && *customerID != "" {
+		var err error
+		if email, err = h.creem.GetCustomerEmail(ctx, *customerID); err != nil {
+			slog.Error("failed to get invoice email", "error", err, "entity", entity.entityID)
+		}
+	}
+	if email != "" {
+		resp.InvoiceEmail = &email
+	}
 }
 
 func (h *Handlers) CancelSubscription(w http.ResponseWriter, r *http.Request) {
@@ -402,7 +418,7 @@ func (h *Handlers) updateEntityInvoiceEmail(w http.ResponseWriter, r *http.Reque
 		httputil.WriteError(w, http.StatusInternalServerError, "failed to get billing info")
 		return
 	}
-	if customerID == nil {
+	if customerID == nil || *customerID == "" {
 		httputil.WriteError(w, http.StatusBadRequest, "there is no billing account yet: receipts go to the email you enter at checkout")
 		return
 	}
@@ -425,16 +441,23 @@ func (h *Handlers) updateEntityInvoiceEmail(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	previous, err := h.creem.GetCustomerEmail(r.Context(), *customerID)
+	// Once the PATCH is sent, a closed tab must not turn an applied change into
+	// an error with no notice. The Creem client has its own timeout.
+	ctx := context.WithoutCancel(r.Context())
+	previous, err := h.creem.GetCustomerEmail(ctx, *customerID)
 	if err != nil {
 		slog.Error("failed to read invoice email", "error", err, "entity", entity.entityID)
 		httputil.WriteError(w, http.StatusBadGateway, "failed to update invoice email")
 		return
 	}
 
-	stored, err := h.creem.UpdateCustomerEmail(r.Context(), *customerID, email)
+	stored, err := h.creem.UpdateCustomerEmail(ctx, *customerID, email)
 	if errors.Is(err, ErrEmailTaken) {
 		httputil.WriteError(w, http.StatusConflict, "that email already belongs to another billing account")
+		return
+	}
+	if errors.Is(err, ErrEmailRejected) {
+		httputil.WriteError(w, http.StatusBadRequest, "the billing provider refused this email address")
 		return
 	}
 	if err != nil {
@@ -444,7 +467,9 @@ func (h *Handlers) updateEntityInvoiceEmail(w http.ResponseWriter, r *http.Reque
 	}
 
 	if h.invoiceEmailNotifier != nil && previous != "" && !strings.EqualFold(previous, stored) {
-		if err := h.invoiceEmailNotifier.SendInvoiceEmailChanged(context.WithoutCancel(r.Context()), previous, stored); err != nil {
+		notifyCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		if err := h.invoiceEmailNotifier.SendInvoiceEmailChanged(notifyCtx, previous, stored); err != nil {
 			slog.Error("failed to notify previous invoice email", "error", err, "entity", entity.entityID)
 		}
 	}

@@ -393,3 +393,23 @@ func TestMiddlewarePassesEverythingWhenDisabled(t *testing.T) {
 		}
 	}
 }
+
+func TestMiddlewareRetryAfterCoversSlowLimiters(t *testing.T) {
+	limiter := NewLimiter(0.02, 1)
+	handler := limiter.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	for range 2 {
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.RemoteAddr = "10.0.0.2:1234"
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code == http.StatusTooManyRequests {
+			if got := rec.Header().Get("Retry-After"); got != "50" {
+				t.Fatalf("expected Retry-After=50 for one token every 50s, got %s", got)
+			}
+			return
+		}
+	}
+	t.Fatal("expected the second request to be limited")
+}

@@ -140,7 +140,9 @@ func New(cfg Config) *Server {
 		}
 		s.videoHandler = video.NewHandler(cfg.DB, cfg.Storage, baseURL, cfg.MaxUploadBytes, cfg.MaxVideosPerMonth, cfg.MaxVideoDurationSeconds, cfg.MaxPlaylists, jwtSecret, secureCookies)
 		s.videoHandler.SetMaxOrgsOwned(cfg.MaxWorkspaces)
-		s.videoHandler.SetMailResolver(net.DefaultResolver)
+		// Strict, so a failed AAAA lookup next to an empty A answer counts as a
+		// resolver error, not as a domain with no address.
+		s.videoHandler.SetMailResolver(&net.Resolver{StrictErrors: true})
 		if cfg.CommentNotifier != nil {
 			s.videoHandler.SetCommentNotifier(cfg.CommentNotifier)
 		}
@@ -297,7 +299,10 @@ func maxBodySize(maxBytes int64) func(http.Handler) http.Handler {
 func (s *Server) routes() {
 	// Changing the invoice email is rare, and Creem's "already used"
 	// answer would otherwise let a subscriber probe who else is a customer.
-	invoiceEmailLimiter := ratelimit.NewLimiter(0.02, 3)
+	var invoiceEmailLimiter *ratelimit.Limiter
+	if s.billingHandlers != nil {
+		invoiceEmailLimiter = ratelimit.NewLimiter(0.02, 3)
+	}
 
 	s.router.Get("/api/health", s.handleHealth)
 	s.router.Get("/robots.txt", s.handleRobotsTxt)

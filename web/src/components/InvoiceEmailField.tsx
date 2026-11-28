@@ -23,7 +23,10 @@ export function InvoiceEmailField({ endpoint, email: initialEmail }: InvoiceEmai
         method: "PUT",
         body: JSON.stringify({ email: email.trim() }),
       });
-      const stored = resp?.invoiceEmail ?? email.trim();
+      const stored = resp?.invoiceEmail;
+      if (!stored) {
+        throw new Error("Failed to update invoice email");
+      }
       setSaved(stored);
       setEmail(stored);
       setMessage(`Invoices will go to ${stored}.`);
@@ -44,6 +47,7 @@ export function InvoiceEmailField({ endpoint, email: initialEmail }: InvoiceEmai
           className="form-input"
           value={email}
           onChange={(e) => setEmail(e.target.value)}
+          disabled={saving}
           maxLength={254}
           required
         />
