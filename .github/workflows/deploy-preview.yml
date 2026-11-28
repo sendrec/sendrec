@@ -110,7 +110,7 @@ jobs:
                 \"git_repository\": \"sendrec/sendrec\",
                 \"git_branch\": $BRANCH_JSON,
                 \"name\": \"$APP_NAME\",
-                \"description\": \"PR #${{ env.PR_NUMBER }} preview\",
+                \"description\": \"PR ${{ env.PR_NUMBER }} preview\",
                 \"domains\": \"https://${{ env.PREVIEW_DOMAIN }}\",
                 \"ports_exposes\": \"8080\"
               }" | python3 -c "import json,sys; print(json.load(sys.stdin)['uuid'])")
