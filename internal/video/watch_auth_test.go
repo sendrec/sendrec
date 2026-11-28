@@ -2,11 +2,13 @@ package video
 
 import (
 	"bytes"
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -14,6 +16,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
 	"github.com/pashagolub/pgxmock/v6"
 )
 
@@ -468,6 +471,20 @@ func TestEmailGateCookie(t *testing.T) {
 		}
 	})
 
+	t.Run("pipe in local part round-trips through a browser", func(t *testing.T) {
+		email := "a|b@example.com"
+		rec := httptest.NewRecorder()
+		setEmailGateCookie(rec, shareToken, signEmailGateCookie(hmacSecret, shareToken, email), true)
+		req := httptest.NewRequest(http.MethodGet, "/watch/"+shareToken, nil)
+		for _, c := range rec.Result().Cookies() {
+			req.AddCookie(c)
+		}
+		got, ok := hasValidEmailGateCookie(req, hmacSecret, shareToken)
+		if !ok || got != email {
+			t.Fatalf("expected %q to verify, got %q ok=%v", email, got, ok)
+		}
+	})
+
 	t.Run("invalid signature rejected", func(t *testing.T) {
 		_, ok := verifyEmailGateCookie(hmacSecret, shareToken, "bad@email.com|invalidsig")
 		if ok {
@@ -605,5 +622,109 @@ func TestEmailGateCookieUsesADistinctKeyFromWatchCookies(t *testing.T) {
 
 	if _, ok := verifyEmailGateCookie(secret, shareToken, gate); !ok {
 		t.Error("email-gate cookie failed to verify against its own signature")
+	}
+}
+
+type stubMailResolver struct {
+	mx      []*net.MX
+	mxErr   error
+	hostErr error
+}
+
+func (s stubMailResolver) LookupMX(context.Context, string) ([]*net.MX, error) {
+	return s.mx, s.mxErr
+}
+
+func (s stubMailResolver) LookupHost(context.Context, string) ([]string, error) {
+	return nil, s.hostErr
+}
+
+var unknownDomainResolver = stubMailResolver{
+	mxErr:   &net.DNSError{Err: "no such host", IsNotFound: true},
+	hostErr: &net.DNSError{Err: "no such host", IsNotFound: true},
+}
+
+func postIdentify(handler http.HandlerFunc, pattern, path, email string) *httptest.ResponseRecorder {
+	body, _ := json.Marshal(map[string]string{"email": email})
+	r := chi.NewRouter()
+	r.Post(pattern, handler)
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, path, bytes.NewReader(body)))
+	return rec
+}
+
+func assertGateRejected(t *testing.T, rec *httptest.ResponseRecorder, wantMsg string) {
+	t.Helper()
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var body struct{ Error string }
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || body.Error != wantMsg {
+		t.Errorf("expected error %q, got %s", wantMsg, rec.Body.String())
+	}
+	if len(rec.Result().Cookies()) != 0 {
+		t.Error("expected no email gate cookie")
+	}
+}
+
+func TestIdentifyViewer_RejectsMalformedEmail(t *testing.T) {
+	for _, email := range []string{"a@b", "alice@", "Alice <alice@example.com>", "not an email@example.com", "ü@example.com"} {
+		t.Run(email, func(t *testing.T) {
+			mock, err := pgxmock.NewPool()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer mock.Close()
+			handler := NewHandler(mock, &mockStorage{}, testBaseURL, 0, 0, 0, 0, testHMACSecret, false)
+
+			rec := postIdentify(handler.IdentifyViewer, "/api/watch/{shareToken}/identify", "/api/watch/validtoken1/identify", email)
+
+			assertGateRejected(t, rec, "enter a valid email address")
+			if err := mock.ExpectationsWereMet(); err != nil {
+				t.Errorf("unmet expectations: %v", err)
+			}
+		})
+	}
+}
+
+func TestIdentifyViewer_RejectsUndeliverableDomain(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mock.Close()
+	handler := NewHandler(mock, &mockStorage{}, testBaseURL, 0, 0, 0, 0, testHMACSecret, false)
+	handler.SetMailResolver(unknownDomainResolver)
+
+	mock.ExpectQuery(`SELECT v.id FROM videos`).
+		WithArgs("validtoken1").
+		WillReturnRows(pgxmock.NewRows([]string{"id"}).AddRow("vid-1"))
+
+	rec := postIdentify(handler.IdentifyViewer, "/api/watch/{shareToken}/identify", "/api/watch/validtoken1/identify", "alice@gmail.con")
+
+	assertGateRejected(t, rec, "this email domain can't receive mail, check for typos")
+	time.Sleep(50 * time.Millisecond)
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Errorf("unmet expectations: %v", err)
+	}
+}
+
+func TestIdentifyViewer_UnknownTokenSkipsDNS(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mock.Close()
+	handler := NewHandler(mock, &mockStorage{}, testBaseURL, 0, 0, 0, 0, testHMACSecret, false)
+	handler.SetMailResolver(unknownDomainResolver)
+
+	mock.ExpectQuery(`SELECT v.id FROM videos`).
+		WithArgs("missingtoken").
+		WillReturnError(pgx.ErrNoRows)
+
+	rec := postIdentify(handler.IdentifyViewer, "/api/watch/{shareToken}/identify", "/api/watch/missingtoken/identify", "alice@gmail.con")
+
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("expected 404, got %d: %s", rec.Code, rec.Body.String())
 	}
 }

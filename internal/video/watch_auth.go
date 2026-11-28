@@ -13,6 +13,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/sendrec/sendrec/internal/httputil"
+	"github.com/sendrec/sendrec/internal/validate"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -162,11 +163,12 @@ func signEmailGateCookie(hmacSecret, shareToken, email string) string {
 }
 
 func verifyEmailGateCookie(hmacSecret, shareToken, cookieValue string) (string, bool) {
-	parts := strings.SplitN(cookieValue, "|", 2)
-	if len(parts) != 2 {
+	// The signature is hex, so the last "|" is the separator; the address may contain one.
+	i := strings.LastIndexByte(cookieValue, '|')
+	if i < 0 {
 		return "", false
 	}
-	email := parts[0]
+	email := cookieValue[:i]
 	expected := signEmailGateCookie(hmacSecret, shareToken, email)
 	if !hmac.Equal([]byte(expected), []byte(cookieValue)) {
 		return "", false
@@ -194,6 +196,19 @@ func hasValidEmailGateCookie(r *http.Request, hmacSecret, shareToken string) (st
 	return verifyEmailGateCookie(hmacSecret, shareToken, cookie.Value)
 }
 
+// emailDomainAccepted runs after the share token resolves, so lookups can only
+// be triggered through a real share link.
+func (h *Handler) emailDomainAccepted(w http.ResponseWriter, r *http.Request, email string) bool {
+	if h.mailResolver == nil {
+		return true
+	}
+	if msg := validate.EmailDomain(r.Context(), h.mailResolver, email); msg != "" {
+		httputil.WriteError(w, http.StatusBadRequest, msg)
+		return false
+	}
+	return true
+}
+
 type identifyViewerRequest struct {
 	Email string `json:"email"`
 }
@@ -208,8 +223,8 @@ func (h *Handler) IdentifyViewer(w http.ResponseWriter, r *http.Request) {
 	}
 
 	req.Email = strings.TrimSpace(req.Email)
-	if req.Email == "" || len(req.Email) > 320 || !strings.Contains(req.Email, "@") {
-		httputil.WriteError(w, http.StatusBadRequest, "invalid email")
+	if msg := validate.Email(req.Email); msg != "" {
+		httputil.WriteError(w, http.StatusBadRequest, msg)
 		return
 	}
 
@@ -220,6 +235,10 @@ func (h *Handler) IdentifyViewer(w http.ResponseWriter, r *http.Request) {
 	).Scan(&videoID)
 	if err != nil {
 		httputil.WriteError(w, http.StatusNotFound, "video not found")
+		return
+	}
+
+	if !h.emailDomainAccepted(w, r, req.Email) {
 		return
 	}
 

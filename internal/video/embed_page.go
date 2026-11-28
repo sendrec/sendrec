@@ -521,7 +521,7 @@ var embedEmailGatePageTemplate = template.Must(template.New("embed-emailgate").P
         <p>{{.Title}}</p>
         <p class="error" id="error-msg"></p>
         <form id="email-gate-form">
-            <input type="email" id="email-input" placeholder="you@example.com" required maxlength="320" autofocus>
+            <input type="email" id="email-input" placeholder="you@example.com" required maxlength="254" autofocus>
             <button type="submit" id="submit-btn">Watch Video</button>
         </form>
     </div>

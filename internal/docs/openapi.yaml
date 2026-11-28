@@ -3018,6 +3018,9 @@ paths:
         Public endpoint. Stores the viewer's email for videos with email gate enabled.
         Sets a signed cookie so the viewer doesn't need to re-enter their email for 7 days.
         Uses IP + User-Agent hash to link the email to anonymous view data.
+        The email must be a plain address on a dotted domain, and that domain must
+        accept mail (an MX record other than a null MX, or an address record).
+        DNS failures don't block the viewer.
       operationId: identifyViewer
       parameters:
         - name: shareToken
@@ -3035,7 +3038,7 @@ paths:
               properties:
                 email:
                   type: string
-                  maxLength: 320
+                  maxLength: 254
       responses:
         "200":
           description: Viewer identified, email gate cookie set
@@ -4815,7 +4818,10 @@ paths:
     post:
       tags: [Watch]
       summary: Identify playlist viewer by email
-      description: Stores the viewer's email for playlists with email gate enabled. Rate limited.
+      description: |
+        Public endpoint. Sets a signed cookie holding the viewer's email for 7 days so
+        the playlist's email gate opens. The email isn't stored server-side. It is
+        validated the same way as the video identify endpoint. Rate limited.
       operationId: identifyPlaylistViewer
       parameters:
         - name: shareToken
@@ -4833,7 +4839,7 @@ paths:
               properties:
                 email:
                   type: string
-                  maxLength: 320
+                  maxLength: 254
       responses:
         "200":
           description: Viewer identified
