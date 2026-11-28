@@ -533,6 +533,7 @@ Bodies are `html/template` (dynamic values are escaped for HTML). Subjects are `
 | `weekly-digest` | Weekly digest | `{{.Name}}`, `{{.TotalViews}}`, `{{.TotalComments}}`, `{{.Videos}}` (each: `.Title`, `.ViewCount`, `.CommentCount`, `.WatchURL`) |
 | `org-invite` | Workspace invitation | `{{.OrgName}}`, `{{.InviterName}}`, `{{.AcceptLink}}` |
 | `retention-warning` | Retention warning | `{{.ExpiryDate}}`, `{{.Videos}}` (each: `.Title`, `.WatchURL`) |
+| `invoice-email-changed` | Notice to the old invoice address after it changes | `{{.NewEmail}}` |
 
 Helm: set `env.emailTemplateDir` and mount the files with `deployment.extraVolumes` / `extraVolumeMounts`.
 

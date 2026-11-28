@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -93,6 +94,33 @@ type Customer struct {
 	PortalURL string `json:"portal_url"`
 	// Email is where Creem sends receipts and invoices.
 	Email string `json:"email"`
+}
+
+// GetCustomerEmail returns where Creem currently sends the customer's receipts
+// and invoices.
+func (c *Client) GetCustomerEmail(ctx context.Context, customerID string) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/v1/customers?customer_id="+url.QueryEscape(customerID), nil)
+	if err != nil {
+		return "", fmt.Errorf("create customer request: %w", err)
+	}
+	req.Header.Set("x-api-key", c.apiKey)
+
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("customer request failed: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	if resp.StatusCode != http.StatusOK {
+		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+		return "", fmt.Errorf("creem customer returned %d: %s", resp.StatusCode, string(respBody))
+	}
+
+	var customer Customer
+	if err := json.NewDecoder(resp.Body).Decode(&customer); err != nil {
+		return "", fmt.Errorf("decode customer response: %w", err)
+	}
+	return customer.Email, nil
 }
 
 // ErrEmailTaken means another Creem customer in the store already uses the email.

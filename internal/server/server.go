@@ -183,6 +183,9 @@ func New(cfg Config) *Server {
 				s.videoHandler.SetBillingEnabled(true)
 			}
 			s.billingHandlers = billing.NewHandlers(cfg.DB, creemClient, baseURL, cfg.CreemProProductID, cfg.CreemOrgProProductID, cfg.CreemBusinessProductID, cfg.CreemOrgBusinessProductID, cfg.CreemWebhookSecret)
+			if notifier, ok := cfg.EmailSender.(billing.InvoiceEmailNotifier); ok {
+				s.billingHandlers.SetInvoiceEmailNotifier(notifier)
+			}
 		}
 
 		s.orgHandler = organization.NewHandler(cfg.DB, baseURL)
@@ -292,6 +295,10 @@ func maxBodySize(maxBytes int64) func(http.Handler) http.Handler {
 }
 
 func (s *Server) routes() {
+	// Changing the invoice email is rare, and Creem's "already used"
+	// answer would otherwise let a subscriber probe who else is a customer.
+	invoiceEmailLimiter := ratelimit.NewLimiter(0.02, 3)
+
 	s.router.Get("/api/health", s.handleHealth)
 	s.router.Get("/robots.txt", s.handleRobotsTxt)
 	if s.enableDocs {
@@ -395,7 +402,7 @@ func (s *Server) routes() {
 						r.Get("/", s.billingHandlers.GetOrgBilling)
 						r.Post("/checkout", s.billingHandlers.CreateOrgCheckout)
 						r.Delete("/", s.billingHandlers.CancelOrgSubscription)
-						r.Put("/invoice-email", s.billingHandlers.UpdateOrgInvoiceEmail)
+						r.With(invoiceEmailLimiter.Middleware).Put("/invoice-email", s.billingHandlers.UpdateOrgInvoiceEmail)
 					})
 				}
 				if s.ssoHandler != nil {
@@ -443,7 +450,7 @@ func (s *Server) routes() {
 				r.Get("/billing", s.billingHandlers.GetBilling)
 				r.Post("/billing/checkout", s.billingHandlers.CreateCheckout)
 				r.Post("/billing/cancel", s.billingHandlers.CancelSubscription)
-				r.Put("/billing/invoice-email", s.billingHandlers.UpdateInvoiceEmail)
+				r.With(invoiceEmailLimiter.Middleware).Put("/billing/invoice-email", s.billingHandlers.UpdateInvoiceEmail)
 			}
 			if s.integrationHandler != nil {
 				r.Get("/integrations", s.integrationHandler.List)

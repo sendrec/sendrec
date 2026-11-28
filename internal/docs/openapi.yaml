@@ -4963,7 +4963,7 @@ paths:
     put:
       tags: [Billing]
       summary: Change invoice email
-      description: Changes the Creem customer email, which is where receipts and invoices go and which address can sign in to the billing portal. Refused when the same billing account also pays for another subscription.
+      description: Changes the Creem customer email, which is where receipts and invoices go and which address can sign in to the billing portal. Refused when the same billing account also pays for another subscription. The previous address is emailed about the change.
       operationId: updateInvoiceEmail
       security:
         - bearerAuth: []
@@ -4994,6 +4994,12 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
         "409":
           description: The email belongs to another billing account, or this billing account also pays for another subscription
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          description: Too many invoice email changes
           content:
             application/json:
               schema:
@@ -5824,7 +5830,7 @@ paths:
     put:
       tags: [Organizations]
       summary: Change organization invoice email
-      description: Changes the Creem customer email, which is where receipts and invoices go and which address can sign in to the billing portal. Refused when the same billing account also pays for another subscription. Only owners can change it.
+      description: Changes the Creem customer email, which is where receipts and invoices go and which address can sign in to the billing portal. Refused when the same billing account also pays for another subscription. The previous address is emailed about the change. Only owners can change it.
       operationId: updateOrganizationInvoiceEmail
       security:
         - bearerAuth: []
@@ -5868,6 +5874,12 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
         "409":
           description: The email belongs to another billing account, or this billing account also pays for another subscription
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          description: Too many invoice email changes
           content:
             application/json:
               schema:

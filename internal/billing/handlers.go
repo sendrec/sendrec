@@ -49,6 +49,16 @@ type Handlers struct {
 	businessProductID    string
 	orgBusinessProductID string
 	webhookSecret        string
+	invoiceEmailNotifier InvoiceEmailNotifier
+}
+
+// InvoiceEmailNotifier tells the previous invoice address that billing moved.
+type InvoiceEmailNotifier interface {
+	SendInvoiceEmailChanged(ctx context.Context, oldEmail, newEmail string) error
+}
+
+func (h *Handlers) SetInvoiceEmailNotifier(n InvoiceEmailNotifier) {
+	h.invoiceEmailNotifier = n
 }
 
 func NewHandlers(db database.DBTX, creem *Client, baseURL, proProductID, orgProProductID, businessProductID, orgBusinessProductID, webhookSecret string) *Handlers {
@@ -415,6 +425,13 @@ func (h *Handlers) updateEntityInvoiceEmail(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
+	previous, err := h.creem.GetCustomerEmail(r.Context(), *customerID)
+	if err != nil {
+		slog.Error("failed to read invoice email", "error", err, "entity", entity.entityID)
+		httputil.WriteError(w, http.StatusBadGateway, "failed to update invoice email")
+		return
+	}
+
 	stored, err := h.creem.UpdateCustomerEmail(r.Context(), *customerID, email)
 	if errors.Is(err, ErrEmailTaken) {
 		httputil.WriteError(w, http.StatusConflict, "that email already belongs to another billing account")
@@ -424,6 +441,12 @@ func (h *Handlers) updateEntityInvoiceEmail(w http.ResponseWriter, r *http.Reque
 		slog.Error("failed to update invoice email", "error", err, "entity", entity.entityID)
 		httputil.WriteError(w, http.StatusBadGateway, "failed to update invoice email")
 		return
+	}
+
+	if h.invoiceEmailNotifier != nil && previous != "" && !strings.EqualFold(previous, stored) {
+		if err := h.invoiceEmailNotifier.SendInvoiceEmailChanged(context.WithoutCancel(r.Context()), previous, stored); err != nil {
+			slog.Error("failed to notify previous invoice email", "error", err, "entity", entity.entityID)
+		}
 	}
 
 	httputil.WriteJSON(w, http.StatusOK, map[string]string{"invoiceEmail": stored})

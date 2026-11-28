@@ -775,6 +775,36 @@ type RetentionVideoSummary struct {
 // sent because no delivery backend is configured.
 var ErrNoEmailBackend = errors.New("no email backend configured")
 
+// SendInvoiceEmailChanged tells the previous invoice address that receipts,
+// invoices and billing-portal access moved, so a hijacked or mistaken change
+// doesn't go unnoticed.
+func (c *Client) SendInvoiceEmailChanged(ctx context.Context, toEmail, newEmail string) error {
+	if !c.isAllowed(toEmail) {
+		return nil
+	}
+	if c.config.BaseURL != "" {
+		c.ensureSubscriber(ctx, toEmail, "")
+	}
+
+	subject, body, err := c.render(MailKindInvoiceEmailChanged, InvoiceEmailChangedData{NewEmail: newEmail})
+	if err != nil {
+		return err
+	}
+
+	tx := txRequest{
+		SubscriberEmail: toEmail,
+		Data:            map[string]any{"newEmail": newEmail},
+		ContentType:     "html",
+		subject:         subject,
+		Body:            body,
+	}
+	if c.config.TemplateID != 0 {
+		tx.TemplateID = c.config.TemplateID
+	}
+
+	return c.sendTx(ctx, tx)
+}
+
 func (c *Client) SendRetentionWarning(ctx context.Context, toEmail string, videos []RetentionVideoSummary, expiryDate string) error {
 	// The warning is the owner's only notice before deletion. sendTx drops
 	// messages when there is no backend; this one must fail instead, so the

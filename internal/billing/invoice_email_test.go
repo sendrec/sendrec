@@ -63,10 +63,18 @@ func TestUpdateCustomerEmail_ServerError(t *testing.T) {
 	}
 }
 
-// creemCustomerServer answers PATCH /v1/customers and counts the calls.
+// creemCustomerServer reports owner@acme.com as the current customer email,
+// answers PATCH /v1/customers with status, and counts the PATCH calls.
 func creemCustomerServer(t *testing.T, status int, calls *int) *httptest.Server {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			if r.URL.Path != "/v1/customers" || r.URL.Query().Get("customer_id") != "cust_1" {
+				t.Errorf("unexpected customer lookup %s", r.URL)
+			}
+			_ = json.NewEncoder(w).Encode(map[string]string{"id": "cust_1", "email": "owner@acme.com"})
+			return
+		}
 		*calls++
 		var body map[string]string
 		_ = json.NewDecoder(r.Body).Decode(&body)
@@ -155,6 +163,8 @@ func TestUpdateInvoiceEmail(t *testing.T) {
 			calls := 0
 			creem := creemCustomerServer(t, tc.creem, &calls)
 			h := NewHandlers(mock, New("test-key", creem.URL), "https://app.sendrec.eu", "prod_pro", "", "", "", "webhook-secret")
+			notifier := &recordingNotifier{}
+			h.SetInvoiceEmailNotifier(notifier)
 
 			if tc.org {
 				expectRole(mock, tc.role)
@@ -178,12 +188,17 @@ func TestUpdateInvoiceEmail(t *testing.T) {
 			if tc.wantError != "" && errorOf(t, rec) != tc.wantError {
 				t.Errorf("expected error %q, got %q", tc.wantError, errorOf(t, rec))
 			}
+			wantNotices := ""
 			if tc.wantStatus == 200 {
 				var resp map[string]string
 				_ = json.Unmarshal(rec.Body.Bytes(), &resp)
 				if resp["invoiceEmail"] != "billing@acme.com" {
 					t.Errorf("expected invoiceEmail billing@acme.com, got %v", resp)
 				}
+				wantNotices = "owner@acme.com->billing@acme.com"
+			}
+			if got := strings.Join(notifier.sent, ","); got != wantNotices {
+				t.Errorf("expected notices %q, got %q", wantNotices, got)
 			}
 			if err := mock.ExpectationsWereMet(); err != nil {
 				t.Errorf("unmet mock expectations: %v", err)
@@ -223,3 +238,25 @@ func TestGetBilling_ReturnsInvoiceEmail(t *testing.T) {
 }
 
 func strPtr(s string) *string { return &s }
+
+type recordingNotifier struct{ sent []string }
+
+func (n *recordingNotifier) SendInvoiceEmailChanged(_ context.Context, oldEmail, newEmail string) error {
+	n.sent = append(n.sent, oldEmail+"->"+newEmail)
+	return nil
+}
+
+func TestGetCustomerEmail(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/v1/customers" || r.URL.Query().Get("customer_id") != "cust_1" {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]string{"id": "cust_1", "email": "owner@acme.com"})
+	}))
+	defer server.Close()
+
+	got, err := New("test-key", server.URL).GetCustomerEmail(context.Background(), "cust_1")
+	if err != nil || got != "owner@acme.com" {
+		t.Fatalf("expected owner@acme.com, got %q, %v", got, err)
+	}
+}
