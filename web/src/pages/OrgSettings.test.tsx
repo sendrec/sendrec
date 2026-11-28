@@ -344,6 +344,19 @@ describe("OrgSettings", () => {
     expect(screen.getByText("Cancel subscription")).toBeInTheDocument();
   });
 
+  it("lets the owner change the workspace invoice email", async () => {
+    mockApiFetch
+      .mockResolvedValueOnce(mockOrg)
+      .mockResolvedValueOnce([ownerMember, regularMember])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce({ plan: "pro", portalUrl: "https://portal.example.com", invoiceEmail: "owner@acme.com" });
+    renderOrgSettings();
+
+    await waitFor(() => {
+      expect(screen.getByLabelText("Invoice email")).toHaveValue("owner@acme.com");
+    });
+  });
+
   it("names the Business plan when cancelling it", async () => {
     mockApiFetch
       .mockResolvedValueOnce(mockOrg)

@@ -20,3 +20,20 @@ describe("BillingSection, canceled", () => {
     );
   });
 });
+
+describe("BillingSection, invoice email", () => {
+  it("offers to change where invoices go once Creem has an address", () => {
+    render(
+      <BillingSection
+        billing={{ plan: "pro", subscriptionId: "sub_1", subscriptionStatus: "active", portalUrl: null, invoiceEmail: "owner@acme.com" }}
+      />,
+    );
+    expect(screen.getByLabelText("Invoice email")).toHaveValue("owner@acme.com");
+  });
+
+  it("tells free users invoices go to the checkout email", () => {
+    render(<BillingSection billing={{ plan: "free", subscriptionId: null, subscriptionStatus: null, portalUrl: null, invoiceEmail: null }} />);
+    expect(screen.getByText("Receipts and invoices go to the email you enter at checkout.")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Invoice email")).not.toBeInTheDocument();
+  });
+});

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { apiFetch } from "../../api/client";
+import { InvoiceEmailField } from "../../components/InvoiceEmailField";
 import type { OrgBilling, SharedSectionProps } from "./types";
 
 interface BillingSectionProps extends SharedSectionProps {
@@ -92,6 +93,9 @@ export function BillingSection({
           <p className="card-description">
             Upgrade for unlimited videos and recording duration.
           </p>
+          <p className="card-description">
+            Receipts and invoices go to the email you enter at checkout.
+          </p>
           <div className="upgrade-card">
             <div className="upgrade-card-info">
               <span className="upgrade-card-plan">Pro</span>
@@ -176,6 +180,10 @@ export function BillingSection({
             {canceling ? "Canceling..." : "Cancel subscription"}
           </button>
         </div>
+      )}
+
+      {billing.invoiceEmail && (
+        <InvoiceEmailField endpoint={`/api/organizations/${orgId}/billing/invoice-email`} email={billing.invoiceEmail} />
       )}
 
       {billingMessage && (

@@ -1520,6 +1520,10 @@ textarea.form-input {
   font-size: 14px;
 }
 
+.invoice-email-form {
+  margin-top: 16px;
+}
+
 /* Settings page — Key list container */
 .key-list {
   display: flex;

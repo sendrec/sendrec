@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { apiFetch } from "../../api/client";
 import { ConfirmDialog, ConfirmDialogState } from "../../components/ConfirmDialog";
+import { InvoiceEmailField } from "../../components/InvoiceEmailField";
 import { BillingData } from "./types";
 
 interface BillingSectionProps {
@@ -96,6 +97,9 @@ export function BillingSection({ billing: initialBilling }: BillingSectionProps)
             <p className="card-description">
               Upgrade for unlimited videos and recording duration.
             </p>
+            <p className="card-description">
+              Receipts and invoices go to the email you enter at checkout.
+            </p>
             <div className="upgrade-card">
               <div className="upgrade-card-info">
                 <span className="upgrade-card-plan">Pro</span>
@@ -180,6 +184,10 @@ export function BillingSection({ billing: initialBilling }: BillingSectionProps)
               {canceling ? "Canceling..." : "Cancel subscription"}
             </button>
           </div>
+        )}
+
+        {billing.invoiceEmail && (
+          <InvoiceEmailField endpoint="/api/settings/billing/invoice-email" email={billing.invoiceEmail} />
         )}
 
         {billingMessage && (

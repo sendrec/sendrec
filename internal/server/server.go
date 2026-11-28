@@ -395,6 +395,7 @@ func (s *Server) routes() {
 						r.Get("/", s.billingHandlers.GetOrgBilling)
 						r.Post("/checkout", s.billingHandlers.CreateOrgCheckout)
 						r.Delete("/", s.billingHandlers.CancelOrgSubscription)
+						r.Put("/invoice-email", s.billingHandlers.UpdateOrgInvoiceEmail)
 					})
 				}
 				if s.ssoHandler != nil {
@@ -442,6 +443,7 @@ func (s *Server) routes() {
 				r.Get("/billing", s.billingHandlers.GetBilling)
 				r.Post("/billing/checkout", s.billingHandlers.CreateCheckout)
 				r.Post("/billing/cancel", s.billingHandlers.CancelSubscription)
+				r.Put("/billing/invoice-email", s.billingHandlers.UpdateInvoiceEmail)
 			}
 			if s.integrationHandler != nil {
 				r.Get("/integrations", s.integrationHandler.List)

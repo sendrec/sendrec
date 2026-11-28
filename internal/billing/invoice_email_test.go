@@ -1,0 +1,225 @@
+package billing
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/pashagolub/pgxmock/v6"
+)
+
+func TestUpdateCustomerEmail(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPatch || r.URL.Path != "/v1/customers" {
+			t.Errorf("expected PATCH /v1/customers, got %s %s", r.Method, r.URL.Path)
+		}
+		if r.Header.Get("x-api-key") != "test-key" {
+			t.Errorf("expected x-api-key test-key, got %q", r.Header.Get("x-api-key"))
+		}
+		var body map[string]string
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if body["customer_id"] != "cust_1" || body["email"] != "Billing@Acme.com" {
+			t.Errorf("unexpected body %v", body)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]string{"id": "cust_1", "email": "billing@acme.com"})
+	}))
+	defer server.Close()
+
+	got, err := New("test-key", server.URL).UpdateCustomerEmail(context.Background(), "cust_1", "Billing@Acme.com")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got != "billing@acme.com" {
+		t.Errorf("expected the email Creem stored, got %q", got)
+	}
+}
+
+func TestUpdateCustomerEmail_Taken(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusConflict)
+	}))
+	defer server.Close()
+
+	_, err := New("test-key", server.URL).UpdateCustomerEmail(context.Background(), "cust_1", "a@acme.com")
+	if !errors.Is(err, ErrEmailTaken) {
+		t.Fatalf("expected ErrEmailTaken, got %v", err)
+	}
+}
+
+func TestUpdateCustomerEmail_ServerError(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer server.Close()
+
+	_, err := New("test-key", server.URL).UpdateCustomerEmail(context.Background(), "cust_1", "a@acme.com")
+	if err == nil || errors.Is(err, ErrEmailTaken) {
+		t.Fatalf("expected a plain error, got %v", err)
+	}
+}
+
+// creemCustomerServer answers PATCH /v1/customers and counts the calls.
+func creemCustomerServer(t *testing.T, status int, calls *int) *httptest.Server {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		*calls++
+		var body map[string]string
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(map[string]string{"id": body["customer_id"], "email": strings.ToLower(body["email"])})
+	}))
+	t.Cleanup(server.Close)
+	return server
+}
+
+func putInvoiceEmail(t *testing.T, h *Handlers, org bool, email string) *httptest.ResponseRecorder {
+	t.Helper()
+	router := chi.NewRouter()
+	path := "/api/settings/billing/invoice-email"
+	if org {
+		router.With(injectUserID("user-123")).Put("/api/organizations/{orgId}/billing/invoice-email", h.UpdateOrgInvoiceEmail)
+		path = "/api/organizations/org-123/billing/invoice-email"
+	} else {
+		router.With(injectUserID("user-123")).Put(path, h.UpdateInvoiceEmail)
+	}
+	body, _ := json.Marshal(map[string]string{"email": email})
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, path, strings.NewReader(string(body))))
+	return rec
+}
+
+func expectCustomer(mock pgxmock.PgxPoolIface, table, id string, customerID any, owners int) {
+	mock.ExpectQuery(`SELECT creem_customer_id FROM ` + table + ` WHERE id = \$1`).
+		WithArgs(id).
+		WillReturnRows(pgxmock.NewRows([]string{"creem_customer_id"}).AddRow(customerID))
+	if customerID == nil {
+		return
+	}
+	mock.ExpectQuery(`SELECT \(SELECT count\(\*\) FROM users WHERE creem_customer_id = \$1\) \+ \(SELECT count\(\*\) FROM organizations WHERE creem_customer_id = \$1\)`).
+		WithArgs(customerID).
+		WillReturnRows(pgxmock.NewRows([]string{"count"}).AddRow(int64(owners)))
+}
+
+func expectRole(mock pgxmock.PgxPoolIface, role string) {
+	mock.ExpectQuery(`SELECT role FROM organization_members WHERE organization_id = \$1 AND user_id = \$2`).
+		WithArgs("org-123", "user-123").
+		WillReturnRows(pgxmock.NewRows([]string{"role"}).AddRow(role))
+}
+
+func errorOf(t *testing.T, rec *httptest.ResponseRecorder) string {
+	t.Helper()
+	var body struct{ Error string }
+	_ = json.Unmarshal(rec.Body.Bytes(), &body)
+	return body.Error
+}
+
+func TestUpdateInvoiceEmail(t *testing.T) {
+	cases := []struct {
+		name       string
+		org        bool
+		role       string
+		email      string
+		customerID any
+		owners     int
+		creem      int
+		wantStatus int
+		wantCalls  int
+		wantError  string
+	}{
+		{name: "personal", email: " Billing@Acme.com ", customerID: "cust_1", owners: 1, creem: 200, wantStatus: 200, wantCalls: 1},
+		{name: "workspace owner", org: true, role: "owner", email: "billing@acme.com", customerID: "cust_1", owners: 1, creem: 200, wantStatus: 200, wantCalls: 1},
+		{name: "workspace admin", org: true, role: "admin", email: "billing@acme.com", wantStatus: 403, wantError: "only org owners can manage billing"},
+		{name: "invalid email", email: "billing@acme", wantStatus: 400, wantError: "enter a valid email address"},
+		{name: "no subscription yet", email: "billing@acme.com", customerID: nil, wantStatus: 400,
+			wantError: "there is no billing account yet: receipts go to the email you enter at checkout"},
+		{name: "shared billing account", email: "billing@acme.com", customerID: "cust_1", owners: 2, wantStatus: 409,
+			wantError: "this billing account also pays for another subscription; contact support to change its email"},
+		{name: "email used by another billing account", email: "billing@acme.com", customerID: "cust_1", owners: 1, creem: 409, wantStatus: 409, wantCalls: 1,
+			wantError: "that email already belongs to another billing account"},
+		{name: "creem failure", email: "billing@acme.com", customerID: "cust_1", owners: 1, creem: 500, wantStatus: 502, wantCalls: 1,
+			wantError: "failed to update invoice email"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			mock, err := pgxmock.NewPool()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer mock.Close()
+
+			calls := 0
+			creem := creemCustomerServer(t, tc.creem, &calls)
+			h := NewHandlers(mock, New("test-key", creem.URL), "https://app.sendrec.eu", "prod_pro", "", "", "", "webhook-secret")
+
+			if tc.org {
+				expectRole(mock, tc.role)
+			}
+			if tc.wantStatus != 403 && tc.wantError != "enter a valid email address" {
+				table, id := "users", "user-123"
+				if tc.org {
+					table, id = "organizations", "org-123"
+				}
+				expectCustomer(mock, table, id, tc.customerID, tc.owners)
+			}
+
+			rec := putInvoiceEmail(t, h, tc.org, tc.email)
+
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("expected %d, got %d: %s", tc.wantStatus, rec.Code, rec.Body.String())
+			}
+			if calls != tc.wantCalls {
+				t.Errorf("expected %d Creem calls, got %d", tc.wantCalls, calls)
+			}
+			if tc.wantError != "" && errorOf(t, rec) != tc.wantError {
+				t.Errorf("expected error %q, got %q", tc.wantError, errorOf(t, rec))
+			}
+			if tc.wantStatus == 200 {
+				var resp map[string]string
+				_ = json.Unmarshal(rec.Body.Bytes(), &resp)
+				if resp["invoiceEmail"] != "billing@acme.com" {
+					t.Errorf("expected invoiceEmail billing@acme.com, got %v", resp)
+				}
+			}
+			if err := mock.ExpectationsWereMet(); err != nil {
+				t.Errorf("unmet mock expectations: %v", err)
+			}
+		})
+	}
+}
+
+func TestGetBilling_ReturnsInvoiceEmail(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mock.Close()
+
+	creem := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"id":"sub_1","status":"active","customer":{"id":"cust_1","email":"billing@acme.com"}}`))
+	}))
+	defer creem.Close()
+
+	mock.ExpectQuery(`SELECT subscription_plan, creem_subscription_id, creem_customer_id FROM users`).
+		WithArgs("user-123").
+		WillReturnRows(pgxmock.NewRows([]string{"subscription_plan", "creem_subscription_id", "creem_customer_id"}).
+			AddRow("pro", strPtr("sub_1"), strPtr("cust_1")))
+
+	h := NewHandlers(mock, New("test-key", creem.URL), "https://app.sendrec.eu", "prod_pro", "", "", "", "webhook-secret")
+	router := chi.NewRouter()
+	router.With(injectUserID("user-123")).Get("/api/settings/billing", h.GetBilling)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/settings/billing", nil))
+
+	var resp map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &resp)
+	if resp["invoiceEmail"] != "billing@acme.com" {
+		t.Errorf("expected invoiceEmail billing@acme.com, got %v", resp["invoiceEmail"])
+	}
+}
+
+func strPtr(s string) *string { return &s }

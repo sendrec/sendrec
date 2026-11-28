@@ -1218,6 +1218,10 @@ components:
           type: string
           nullable: true
           format: uri
+        invoiceEmail:
+          type: string
+          nullable: true
+          description: Where Creem sends receipts and invoices
 
     CheckoutPlanRequest:
       type: object
@@ -1574,6 +1578,25 @@ components:
         portalUrl:
           type: string
           nullable: true
+        invoiceEmail:
+          type: string
+          nullable: true
+          description: Where Creem sends receipts and invoices
+
+    InvoiceEmailRequest:
+      type: object
+      required: [email]
+      properties:
+        email:
+          type: string
+          maxLength: 254
+
+    InvoiceEmailResponse:
+      type: object
+      properties:
+        invoiceEmail:
+          type: string
+          description: The email as Creem stored it (lowercased)
 
     OrgCheckoutRequest:
       type: object
@@ -4936,6 +4959,52 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
 
+  /api/settings/billing/invoice-email:
+    put:
+      tags: [Billing]
+      summary: Change invoice email
+      description: Changes the Creem customer email, which is where receipts and invoices go and which address can sign in to the billing portal. Refused when the same billing account also pays for another subscription.
+      operationId: updateInvoiceEmail
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/InvoiceEmailRequest"
+      responses:
+        "200":
+          description: Invoice email updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InvoiceEmailResponse"
+        "400":
+          description: Invalid email, or no billing account yet
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: The email belongs to another billing account, or this billing account also pays for another subscription
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "502":
+          description: Creem rejected or failed the update
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
   /api/settings/notifications/test-webhook:
     post:
       tags: [Settings]
@@ -5746,6 +5815,65 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
         "404":
           description: Organization not found or no active subscription
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/organizations/{orgId}/billing/invoice-email:
+    put:
+      tags: [Organizations]
+      summary: Change organization invoice email
+      description: Changes the Creem customer email, which is where receipts and invoices go and which address can sign in to the billing portal. Refused when the same billing account also pays for another subscription. Only owners can change it.
+      operationId: updateOrganizationInvoiceEmail
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: orgId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/InvoiceEmailRequest"
+      responses:
+        "200":
+          description: Invoice email updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InvoiceEmailResponse"
+        "400":
+          description: Invalid email, or no billing account yet
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Only owners can manage billing
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: The email belongs to another billing account, or this billing account also pays for another subscription
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "502":
+          description: Creem rejected or failed the update
           content:
             application/json:
               schema:

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -90,6 +91,53 @@ type SubscriptionInfo struct {
 
 type Customer struct {
 	PortalURL string `json:"portal_url"`
+	// Email is where Creem sends receipts and invoices.
+	Email string `json:"email"`
+}
+
+// ErrEmailTaken means another Creem customer in the store already uses the email.
+var ErrEmailTaken = errors.New("email already used by another customer")
+
+type updateCustomerRequest struct {
+	CustomerID string `json:"customer_id"`
+	Email      string `json:"email"`
+}
+
+// UpdateCustomerEmail changes where Creem sends receipts and invoices, and
+// which address can sign in to its customer portal. It returns the email as
+// Creem stored it (lowercased).
+func (c *Client) UpdateCustomerEmail(ctx context.Context, customerID, email string) (string, error) {
+	body, err := json.Marshal(updateCustomerRequest{CustomerID: customerID, Email: email})
+	if err != nil {
+		return "", fmt.Errorf("marshal customer update: %w", err)
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPatch, c.baseURL+"/v1/customers", bytes.NewReader(body))
+	if err != nil {
+		return "", fmt.Errorf("create customer update request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("x-api-key", c.apiKey)
+
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("customer update request failed: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	if resp.StatusCode == http.StatusConflict {
+		return "", ErrEmailTaken
+	}
+	if resp.StatusCode != http.StatusOK {
+		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+		return "", fmt.Errorf("creem customer update returned %d: %s", resp.StatusCode, string(respBody))
+	}
+
+	var updated Customer
+	if err := json.NewDecoder(resp.Body).Decode(&updated); err != nil {
+		return "", fmt.Errorf("decode customer update response: %w", err)
+	}
+	return updated.Email, nil
 }
 
 func (c *Client) GetSubscription(ctx context.Context, subscriptionID string) (*SubscriptionInfo, error) {
