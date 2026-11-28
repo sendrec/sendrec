@@ -57,6 +57,7 @@ export interface BillingData {
   subscriptionId: string | null;
   subscriptionStatus: string | null;
   portalUrl: string | null;
+  invoiceEmail?: string | null;
 }
 
 export interface ConfirmDialogSetter {

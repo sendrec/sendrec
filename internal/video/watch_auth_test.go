@@ -629,13 +629,20 @@ type stubMailResolver struct {
 	mx      []*net.MX
 	mxErr   error
 	hostErr error
+	lookups *int
 }
 
 func (s stubMailResolver) LookupMX(context.Context, string) ([]*net.MX, error) {
+	if s.lookups != nil {
+		*s.lookups++
+	}
 	return s.mx, s.mxErr
 }
 
 func (s stubMailResolver) LookupHost(context.Context, string) ([]string, error) {
+	if s.lookups != nil {
+		*s.lookups++
+	}
 	return nil, s.hostErr
 }
 
@@ -703,7 +710,6 @@ func TestIdentifyViewer_RejectsUndeliverableDomain(t *testing.T) {
 	rec := postIdentify(handler.IdentifyViewer, "/api/watch/{shareToken}/identify", "/api/watch/validtoken1/identify", "alice@gmail.con")
 
 	assertGateRejected(t, rec, "this email domain can't receive mail, check for typos")
-	time.Sleep(50 * time.Millisecond)
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Errorf("unmet expectations: %v", err)
 	}
@@ -716,7 +722,10 @@ func TestIdentifyViewer_UnknownTokenSkipsDNS(t *testing.T) {
 	}
 	defer mock.Close()
 	handler := NewHandler(mock, &mockStorage{}, testBaseURL, 0, 0, 0, 0, testHMACSecret, false)
-	handler.SetMailResolver(unknownDomainResolver)
+	lookups := 0
+	resolver := unknownDomainResolver
+	resolver.lookups = &lookups
+	handler.SetMailResolver(resolver)
 
 	mock.ExpectQuery(`SELECT v.id FROM videos`).
 		WithArgs("missingtoken").
@@ -726,5 +735,8 @@ func TestIdentifyViewer_UnknownTokenSkipsDNS(t *testing.T) {
 
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("expected 404, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if lookups != 0 {
+		t.Errorf("expected no DNS lookups for an unknown share token, got %d", lookups)
 	}
 }

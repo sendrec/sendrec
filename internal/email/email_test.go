@@ -1432,3 +1432,39 @@ func TestSendRetentionWarning_FailsWithoutBackend(t *testing.T) {
 		t.Fatalf("want ErrNoEmailBackend, got %v", err)
 	}
 }
+
+func TestSendInvoiceEmailChanged(t *testing.T) {
+	var receivedRaw json.RawMessage
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if handleExistingSubscriber(t, w, r) {
+			return
+		}
+		receivedRaw, _ = io.ReadAll(r.Body)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	// LISTMONK_TEMPLATE_ID belongs to other mails; the notice must not use it.
+	client := New(Config{BaseURL: srv.URL, Username: "user", Password: "pass", TemplateID: 42})
+	if err := client.SendInvoiceEmailChanged(context.Background(), "alice@example.com", "billing@acme.com"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	var parsed struct {
+		SubscriberEmail string `json:"subscriber_email"`
+		TemplateID      int    `json:"template_id"`
+		Body            string `json:"body"`
+	}
+	if err := json.Unmarshal(receivedRaw, &parsed); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if parsed.SubscriberEmail != "alice@example.com" {
+		t.Errorf("expected the notice to go to the old address, got %q", parsed.SubscriberEmail)
+	}
+	if parsed.TemplateID != 0 {
+		t.Errorf("expected no Listmonk template, got %d", parsed.TemplateID)
+	}
+	if !strings.Contains(parsed.Body, "billing@acme.com") {
+		t.Errorf("expected the body to name the new address, got %q", parsed.Body)
+	}
+}

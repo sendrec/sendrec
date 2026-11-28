@@ -1,7 +1,9 @@
 package ratelimit
 
 import (
+	"math"
 	"net/http"
+	"strconv"
 	"sync"
 	"time"
 
@@ -74,6 +76,11 @@ func (l *Limiter) cleanup() {
 	}
 }
 
+// retryAfter is the time one token takes to refill, never under 10 seconds.
+func (l *Limiter) retryAfter() string {
+	return strconv.Itoa(max(10, int(math.Ceil(1/l.rate))))
+}
+
 func (l *Limiter) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !Enabled {
@@ -82,7 +89,7 @@ func (l *Limiter) Middleware(next http.Handler) http.Handler {
 		}
 		if !l.allow(httputil.ClientIP(r)) {
 			w.Header().Set("Content-Type", "application/json")
-			w.Header().Set("Retry-After", "10")
+			w.Header().Set("Retry-After", l.retryAfter())
 			w.WriteHeader(http.StatusTooManyRequests)
 			_, _ = w.Write([]byte(`{"error":"too many requests"}`))
 			return

@@ -27,6 +27,7 @@ const (
 	MailKindWeeklyDigest        = "weekly-digest"
 	MailKindOrgInvite           = "org-invite"
 	MailKindRetentionWarning    = "retention-warning"
+	MailKindInvoiceEmailChanged = "invoice-email-changed"
 )
 
 var mailKinds = []string{
@@ -40,6 +41,7 @@ var mailKinds = []string{
 	MailKindWeeklyDigest,
 	MailKindOrgInvite,
 	MailKindRetentionWarning,
+	MailKindInvoiceEmailChanged,
 }
 
 const sendrecGitHubURL = "https://github.com/sendrec/sendrec"
@@ -112,6 +114,12 @@ type OrgInviteData struct {
 	AcceptLink  string
 }
 
+// InvoiceEmailChangedData is the template data for the notice sent to the old
+// invoice address when billing moves to a new one.
+type InvoiceEmailChangedData struct {
+	NewEmail string
+}
+
 // RetentionWarningData is the template data for retention-warning emails.
 type RetentionWarningData struct {
 	Videos     []RetentionVideoSummary
@@ -129,6 +137,7 @@ var builtinSubjects = map[string]string{
 	MailKindWeeklyDigest:        "Your weekly video digest",
 	MailKindOrgInvite:           "Join {{.OrgName}} on SendRec",
 	MailKindRetentionWarning:    "Videos scheduled for deletion",
+	MailKindInvoiceEmailChanged: "Your SendRec invoice email was changed",
 }
 
 var builtinHTML = map[string]string{
@@ -138,11 +147,12 @@ var builtinHTML = map[string]string{
 	MailKindEmailConfirmation:   `<p>Hi {{.Name}},</p><p>Please confirm your email address by clicking the link below:</p><p><a href="{{.ConfirmLink}}">Confirm email</a></p>`,
 	MailKindWelcome: `<p>Hi {{.Name}},</p><p>Welcome to SendRec! Your account is ready.</p><p><a href="{{.DashboardURL}}">Go to dashboard</a></p>` +
 		`<p style="margin-top:16px;font-size:13px;color:#64748b;">SendRec is open source. If you find it useful, <a href="{{.GitHubURL}}">star us on GitHub</a>!</p>`,
-	MailKindOnboardingDay2:   `<p>Hi {{.Name}},</p><p>Ready to share your first video? Record and share in seconds.</p><p><a href="{{.DashboardURL}}">Get started</a></p>`,
-	MailKindOnboardingDay7:   `<p>Hi {{.Name}},</p><p>Unlock more with SendRec Pro — longer recordings, custom branding, and more.</p><p><a href="{{.DashboardURL}}">Learn more</a></p>`,
-	MailKindWeeklyDigest:     `<p>Hi {{.Name}},</p><p>Your videos received {{.TotalViews}} view(s) and {{.TotalComments}} comment(s) this week.</p>`,
-	MailKindOrgInvite:        `<p>Hi,</p><p><strong>{{.InviterName}}</strong> has invited you to join <strong>{{.OrgName}}</strong> on SendRec.</p><p><a href="{{.AcceptLink}}">Accept invitation</a></p>`,
-	MailKindRetentionWarning: `<p>Hi,</p><p>The following videos will be deleted on <strong>{{.ExpiryDate}}</strong>: {{range $i, $v := .Videos}}{{if $i}}, {{end}}{{$v.Title}}{{end}}.</p><p>To keep a video, pin it. To stop automatic deletion, set Auto-delete to Off under Data Retention in your Settings; for a workspace video, a workspace admin changes it in the workspace settings.</p>`,
+	MailKindOnboardingDay2:      `<p>Hi {{.Name}},</p><p>Ready to share your first video? Record and share in seconds.</p><p><a href="{{.DashboardURL}}">Get started</a></p>`,
+	MailKindOnboardingDay7:      `<p>Hi {{.Name}},</p><p>Unlock more with SendRec Pro — longer recordings, custom branding, and more.</p><p><a href="{{.DashboardURL}}">Learn more</a></p>`,
+	MailKindWeeklyDigest:        `<p>Hi {{.Name}},</p><p>Your videos received {{.TotalViews}} view(s) and {{.TotalComments}} comment(s) this week.</p>`,
+	MailKindOrgInvite:           `<p>Hi,</p><p><strong>{{.InviterName}}</strong> has invited you to join <strong>{{.OrgName}}</strong> on SendRec.</p><p><a href="{{.AcceptLink}}">Accept invitation</a></p>`,
+	MailKindRetentionWarning:    `<p>Hi,</p><p>The following videos will be deleted on <strong>{{.ExpiryDate}}</strong>: {{range $i, $v := .Videos}}{{if $i}}, {{end}}{{$v.Title}}{{end}}.</p><p>To keep a video, pin it. To stop automatic deletion, set Auto-delete to Off under Data Retention in your Settings; for a workspace video, a workspace admin changes it in the workspace settings.</p>`,
+	MailKindInvoiceEmailChanged: `<p>Hi,</p><p>SendRec receipts and invoices will now go to <strong>{{.NewEmail}}</strong>, and that address can sign in to the billing portal. This address no longer receives them.</p><p>If you didn't make this change, sign in to SendRec, change it back under Billing, and reset your password.</p>`,
 }
 
 func mustText(name, src string) *texttemplate.Template {
@@ -182,6 +192,8 @@ func sampleData(kind string) any {
 		return OrgInviteData{}
 	case MailKindRetentionWarning:
 		return RetentionWarningData{}
+	case MailKindInvoiceEmailChanged:
+		return InvoiceEmailChangedData{}
 	default:
 		return struct{}{}
 	}
