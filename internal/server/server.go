@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"log"
 	"log/slog"
+	"net"
 	"net/http"
 	"strings"
 
@@ -139,6 +140,7 @@ func New(cfg Config) *Server {
 		}
 		s.videoHandler = video.NewHandler(cfg.DB, cfg.Storage, baseURL, cfg.MaxUploadBytes, cfg.MaxVideosPerMonth, cfg.MaxVideoDurationSeconds, cfg.MaxPlaylists, jwtSecret, secureCookies)
 		s.videoHandler.SetMaxOrgsOwned(cfg.MaxWorkspaces)
+		s.videoHandler.SetMailResolver(net.DefaultResolver)
 		if cfg.CommentNotifier != nil {
 			s.videoHandler.SetCommentNotifier(cfg.CommentNotifier)
 		}

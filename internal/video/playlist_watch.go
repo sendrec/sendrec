@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/sendrec/sendrec/internal/httputil"
+	"github.com/sendrec/sendrec/internal/validate"
 )
 
 type playlistWatchData struct {
@@ -548,7 +549,7 @@ var playlistWatchTemplate = template.Must(template.New("playlist-watch").Funcs(t
         <p>Enter your email to watch this playlist</p>
         <p class="gate-error" id="error-msg"></p>
         <form id="email-gate-form">
-            <input type="email" id="email-input" placeholder="you@example.com" required maxlength="320" autofocus>
+            <input type="email" id="email-input" placeholder="you@example.com" required maxlength="254" autofocus>
             <button type="submit" id="submit-btn">Watch Playlist</button>
         </form>
         <div class="gate-branding">Sent with <a href="https://sendrec.eu" target="_blank" rel="noopener">SendRec</a></div>
@@ -953,8 +954,8 @@ func (h *Handler) IdentifyPlaylistViewer(w http.ResponseWriter, r *http.Request)
 	}
 
 	req.Email = strings.TrimSpace(req.Email)
-	if req.Email == "" || len(req.Email) > 320 || !strings.Contains(req.Email, "@") {
-		httputil.WriteError(w, http.StatusBadRequest, "invalid email")
+	if msg := validate.Email(req.Email); msg != "" {
+		httputil.WriteError(w, http.StatusBadRequest, msg)
 		return
 	}
 
@@ -965,6 +966,10 @@ func (h *Handler) IdentifyPlaylistViewer(w http.ResponseWriter, r *http.Request)
 	).Scan(&playlistID)
 	if err != nil {
 		httputil.WriteError(w, http.StatusNotFound, "playlist not found")
+		return
+	}
+
+	if !h.emailDomainAccepted(w, r, req.Email) {
 		return
 	}
 

@@ -12,6 +12,7 @@ import (
 	"github.com/sendrec/sendrec/internal/database"
 	"github.com/sendrec/sendrec/internal/email"
 	"github.com/sendrec/sendrec/internal/plans"
+	"github.com/sendrec/sendrec/internal/validate"
 	"github.com/sendrec/sendrec/internal/webhook"
 )
 
@@ -67,6 +68,7 @@ type Handler struct {
 	webhookClient           *webhook.Client
 	geoResolver             GeoResolver
 	subscriptionCanceler    SubscriptionCanceler
+	mailResolver            validate.MailResolver
 }
 
 func NewHandler(db database.DBTX, s ObjectStorage, baseURL string, maxUploadBytes int64, maxVideosPerMonth int, maxVideoDurationSeconds int, maxPlaylists int, hmacSecret string, secureCookies bool) *Handler {
@@ -130,6 +132,12 @@ func (h *Handler) SetNoiseReductionFilter(filter string) {
 
 func (h *Handler) SetWebhookClient(c *webhook.Client) {
 	h.webhookClient = c
+}
+
+// SetMailResolver turns on the email-gate check that a viewer's email domain
+// can receive mail. Left unset, only the address syntax is checked.
+func (h *Handler) SetMailResolver(r validate.MailResolver) {
+	h.mailResolver = r
 }
 
 func (h *Handler) SetGeoResolver(r GeoResolver) {

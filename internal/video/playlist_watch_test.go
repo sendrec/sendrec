@@ -727,3 +727,40 @@ func cssRuleBody(body, selector string) string {
 	}
 	return strings.Join(strings.Fields(body[open+1:open+1+closeIdx]), " ")
 }
+
+func TestIdentifyPlaylistViewer_RejectsMalformedEmail(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mock.Close()
+	handler := NewHandler(mock, &mockStorage{}, testBaseURL, 0, 0, 0, 0, testHMACSecret, false)
+
+	rec := postIdentify(handler.IdentifyPlaylistViewer, "/api/watch/playlist/{shareToken}/identify", "/api/watch/playlist/plidtoken123/identify", "viewer@localhost")
+
+	assertGateRejected(t, rec, "enter a valid email address")
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Errorf("unmet expectations: %v", err)
+	}
+}
+
+func TestIdentifyPlaylistViewer_RejectsUndeliverableDomain(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mock.Close()
+	handler := NewHandler(mock, &mockStorage{}, testBaseURL, 0, 0, 0, 0, testHMACSecret, false)
+	handler.SetMailResolver(unknownDomainResolver)
+
+	mock.ExpectQuery(`SELECT id FROM playlists WHERE share_token = \$1 AND is_shared = true`).
+		WithArgs("plidtoken123").
+		WillReturnRows(pgxmock.NewRows([]string{"id"}).AddRow("playlist-3"))
+
+	rec := postIdentify(handler.IdentifyPlaylistViewer, "/api/watch/playlist/{shareToken}/identify", "/api/watch/playlist/plidtoken123/identify", "viewer@gmail.con")
+
+	assertGateRejected(t, rec, "this email domain can't receive mail, check for typos")
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Errorf("unmet expectations: %v", err)
+	}
+}

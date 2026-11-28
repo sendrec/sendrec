@@ -2009,7 +2009,7 @@ var emailGatePageTemplate = template.Must(template.New("emailgate").Parse(`<!DOC
         <p>Enter your email to watch this video.</p>
         <p class="error" id="error-msg"></p>
         <form id="email-gate-form">
-            <input type="email" id="email-input" placeholder="you@example.com" required maxlength="320" autofocus>
+            <input type="email" id="email-input" placeholder="you@example.com" required maxlength="254" autofocus>
             <button type="submit" id="submit-btn">Watch Video</button>
         </form>
         <p class="gate-note">Only the sender sees your email, next to your view. No account needed. <a href="https://sendrec.eu/privacy" target="_blank" rel="noopener">Privacy</a></p>
