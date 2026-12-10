@@ -5007,8 +5007,14 @@ paths:
       summary: Identify playlist viewer by email
       description: |
         Public endpoint. Sets a signed cookie holding the viewer's email for 7 days so
-        the playlist's email gate opens. The email isn't stored server-side. It is
+        the playlist's email gate opens. The email isn't stored as a viewer. It is
         validated the same way as the video identify endpoint. Rate limited.
+
+        When the playlist's workspace verifies viewer emails, this emails a 6-digit code
+        and answers 202 instead, with the same limits as the video endpoint. The address
+        and a hash of the code are kept for up to a day to enforce those limits.
+        Videos in the playlist whose own email gate needs a code are listed as `locked`,
+        without media, until the viewer verifies on that video's page.
       operationId: identifyPlaylistViewer
       parameters:
         - name: shareToken
@@ -5030,6 +5036,8 @@ paths:
       responses:
         "200":
           description: Viewer identified
+        "202":
+          description: Verification required; a code was emailed to the address
         "400":
           description: Invalid email
           content:
@@ -5038,6 +5046,63 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
         "404":
           description: Playlist not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          description: Too many codes for this address or link
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: The code could not be sent
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/watch/playlist/{shareToken}/identify/confirm:
+    post:
+      tags: [Watch]
+      summary: Confirm a playlist viewer's emailed code
+      description: |
+        Public endpoint. Checks the 6-digit code the playlist identify endpoint emailed and
+        sets a signed gate cookie for 7 days. A code works once, expires after 10 minutes,
+        and allows 5 tries.
+      operationId: confirmPlaylistViewer
+      parameters:
+        - name: shareToken
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, code]
+              properties:
+                email:
+                  type: string
+                  maxLength: 254
+                code:
+                  type: string
+                  pattern: "^[0-9]{6}$"
+      responses:
+        "200":
+          description: Code accepted, email gate cookie set
+        "400":
+          description: Wrong, expired or used code, or an invalid email
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Playlist not found or not email-gated
           content:
             application/json:
               schema:

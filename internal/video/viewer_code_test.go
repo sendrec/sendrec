@@ -360,3 +360,126 @@ func TestEmailGatePage_HasCodeStep(t *testing.T) {
 		}
 	}
 }
+
+const playlistGateToken = "plidtoken123"
+
+var gatePlaylistColumns = []string{"id", "require_email", "share_password", "verify_viewer_emails"}
+
+func expectGatePlaylist(mock pgxmock.PgxPoolIface, requireEmail, verify bool) {
+	mock.ExpectQuery(`SELECT p.id, p.require_email, p.share_password,\s+COALESCE\(o.verify_viewer_emails, u.verify_viewer_emails\)`).
+		WithArgs(playlistGateToken).
+		WillReturnRows(pgxmock.NewRows(gatePlaylistColumns).AddRow("playlist-3", requireEmail, (*string)(nil), verify))
+}
+
+func TestIdentifyPlaylistViewer_VerificationOn_SendsCode(t *testing.T) {
+	sender := &fakeCodeSender{hasBackend: true}
+	h, mock := newCodeHandler(t, sender)
+	expectGatePlaylist(mock, true, true)
+	mock.ExpectQuery(`SELECT COUNT\(\*\) FROM viewer_email_codes`).
+		WithArgs(playlistGateToken, "viewer@example.com").
+		WillReturnRows(pgxmock.NewRows([]string{"count"}).AddRow(0))
+	mock.ExpectQuery(`INSERT INTO viewer_email_codes`).
+		WithArgs(playlistGateToken, "viewer@example.com", pgxmock.AnyArg()).
+		WillReturnRows(pgxmock.NewRows([]string{"sends"}).AddRow(1))
+
+	rec := postJSON(h.IdentifyPlaylistViewer, "/api/watch/playlist/{shareToken}/identify", "/api/watch/playlist/"+playlistGateToken+"/identify", map[string]string{"email": "viewer@example.com"})
+
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("expected 202, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if len(rec.Result().Cookies()) != 0 {
+		t.Error("expected no cookie before the code is confirmed")
+	}
+	if _, n := sender.last(); n != 1 {
+		t.Errorf("expected one code sent, got %d", n)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestIdentifyPlaylistViewer_VerificationOn_UngatedSendsNothing(t *testing.T) {
+	sender := &fakeCodeSender{hasBackend: true}
+	h, mock := newCodeHandler(t, sender)
+	expectGatePlaylist(mock, false, true)
+
+	rec := postJSON(h.IdentifyPlaylistViewer, "/api/watch/playlist/{shareToken}/identify", "/api/watch/playlist/"+playlistGateToken+"/identify", map[string]string{"email": "viewer@example.com"})
+
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("expected 404, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if _, n := sender.last(); n != 0 {
+		t.Error("expected no code for a playlist without an email gate")
+	}
+}
+
+func TestConfirmPlaylistViewer_SetsVerifiedCookieWithoutViewerRow(t *testing.T) {
+	h, mock := newCodeHandler(t, &fakeCodeSender{hasBackend: true})
+	hash := viewerCodeHash(testHMACSecret, playlistGateToken, "viewer@example.com", "042917")
+	expectGatePlaylist(mock, true, true)
+	mock.ExpectQuery(`UPDATE viewer_email_codes SET attempts = attempts \+ 1`).
+		WithArgs(playlistGateToken, "viewer@example.com").
+		WillReturnRows(pgxmock.NewRows([]string{"code_hash", "attempts"}).AddRow(hash, 1))
+	mock.ExpectExec(`UPDATE viewer_email_codes SET expires_at = now\(\)`).
+		WithArgs(playlistGateToken, "viewer@example.com", hash).
+		WillReturnResult(pgxmock.NewResult("UPDATE", 1))
+
+	rec := postJSON(h.ConfirmPlaylistViewer, "/api/watch/playlist/{shareToken}/identify/confirm", "/api/watch/playlist/"+playlistGateToken+"/identify/confirm", map[string]string{"email": "viewer@example.com", "code": "042917"})
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var cookie *http.Cookie
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == emailGateCookieName(playlistGateToken) {
+			cookie = c
+		}
+	}
+	if cookie == nil {
+		t.Fatal("expected a gate cookie")
+	}
+	if _, ok := verifyVerifiedEmailGateCookie(testHMACSecret, playlistGateToken, cookie.Value, time.Now()); !ok {
+		t.Error("expected a verified cookie")
+	}
+	// Playlists never stored viewer rows; the mock fails on any unexpected insert.
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestLoadPlaylistVideos_LocksVideosThatNeedACode(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mock.Close()
+	storage := &mockStorage{downloadURL: "https://s3.example.com/media"}
+	h := NewHandler(mock, storage, testBaseURL, 0, 0, 0, 0, testHMACSecret, false)
+	thumb := "thumb.jpg"
+	mock.ExpectQuery(`SELECT v.id, v.title, v.duration, v.share_token, v.content_type, v.file_key`).
+		WithArgs("playlist-1").
+		WillReturnRows(pgxmock.NewRows(playlistVideosColumns).
+			AddRow("vid-1", "Open", 120, "vtokopen1234", "video/mp4", "k1", &thumb, false).
+			AddRow("vid-2", "Gated", 120, "vtokgated123", "video/mp4", "k2", &thumb, true).
+			AddRow("vid-3", "Verified", 120, "vtokverif123", "video/mp4", "k3", &thumb, true))
+
+	req := httptest.NewRequest(http.MethodGet, "/watch/playlist/x", nil)
+	req.AddCookie(&http.Cookie{
+		Name:  emailGateCookieName("vtokverif123"),
+		Value: signVerifiedEmailGateCookie(testHMACSecret, "vtokverif123", "viewer@example.com", time.Now().Add(time.Hour)),
+	})
+
+	items, err := h.loadPlaylistVideos(req, "playlist-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 3 {
+		t.Fatalf("expected all 3 videos listed, got %d", len(items))
+	}
+	if items[0].VideoURL == "" || items[2].VideoURL == "" {
+		t.Error("expected media for the open video and the one the viewer verified for")
+	}
+	if items[1].VideoURL != "" || items[1].ThumbnailURL != "" || !items[1].Locked {
+		t.Errorf("a gated video that needs a code leaked through the playlist: %+v", items[1])
+	}
+}

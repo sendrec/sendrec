@@ -1,6 +1,7 @@
 package video
 
 import (
+	"context"
 	"encoding/json"
 	"html/template"
 	"log/slog"
@@ -34,6 +35,8 @@ type playlistWatchVideoItem struct {
 	VideoURL     string `json:"videoUrl"`
 	ThumbnailURL string `json:"thumbnailUrl,omitempty"`
 	ContentType  string `json:"contentType"`
+	// Locked videos need their own email gate's code; they carry no media.
+	Locked bool `json:"locked,omitempty"`
 }
 
 var playlistWatchTemplate = template.Must(template.New("playlist-watch").Funcs(template.FuncMap{
@@ -861,7 +864,7 @@ func (h *Handler) PlaylistWatchPage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	videoItems, err := h.loadPlaylistVideos(r.Context(), playlistID)
+	videoItems, err := h.loadPlaylistVideos(r, playlistID)
 	if err != nil {
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
@@ -941,13 +944,17 @@ func (h *Handler) IdentifyPlaylistViewer(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	var playlistID string
-	err := h.db.QueryRow(r.Context(),
-		`SELECT id FROM playlists WHERE share_token = $1 AND is_shared = true`,
-		shareToken,
-	).Scan(&playlistID)
+	p, err := h.lookupGatePlaylist(r.Context(), shareToken)
 	if err != nil {
 		httputil.WriteError(w, http.StatusNotFound, "playlist not found")
+		return
+	}
+	if p.verify {
+		if !h.playlistCodeGateOpen(r, shareToken, p) {
+			httputil.WriteError(w, http.StatusNotFound, "playlist not found")
+			return
+		}
+		h.issueViewerCode(w, r, shareToken, req.Email)
 		return
 	}
 
@@ -957,5 +964,51 @@ func (h *Handler) IdentifyPlaylistViewer(w http.ResponseWriter, r *http.Request)
 
 	sig := signEmailGateCookie(h.hmacSecret, shareToken, req.Email)
 	setEmailGateCookie(w, shareToken, sig, h.secureCookies)
+	w.WriteHeader(http.StatusOK)
+}
+
+type gatePlaylist struct {
+	id           string
+	requireEmail bool
+	password     *string
+	verify       bool
+}
+
+func (h *Handler) lookupGatePlaylist(ctx context.Context, shareToken string) (gatePlaylist, error) {
+	var p gatePlaylist
+	err := h.db.QueryRow(ctx,
+		`SELECT p.id, p.require_email, p.share_password,
+		        COALESCE(o.verify_viewer_emails, u.verify_viewer_emails)
+		 FROM playlists p
+		 JOIN users u ON u.id = p.user_id
+		 LEFT JOIN organizations o ON o.id = p.organization_id
+		 WHERE p.share_token = $1 AND p.is_shared = true`,
+		shareToken,
+	).Scan(&p.id, &p.requireEmail, &p.password, &p.verify)
+	return p, err
+}
+
+func (h *Handler) playlistCodeGateOpen(r *http.Request, shareToken string, p gatePlaylist) bool {
+	return p.requireEmail && (p.password == nil || hasValidWatchCookie(r, h.hmacSecret, shareToken, *p.password))
+}
+
+// ConfirmPlaylistViewer checks a playlist gate's code. Like the playlist's
+// unverified gate, it records no viewer row; the address lives in the cookie.
+func (h *Handler) ConfirmPlaylistViewer(w http.ResponseWriter, r *http.Request) {
+	shareToken := chi.URLParam(r, "shareToken")
+	req, ok := decodeConfirmRequest(w, r)
+	if !ok {
+		return
+	}
+
+	p, err := h.lookupGatePlaylist(r.Context(), shareToken)
+	if err != nil || !h.playlistCodeGateOpen(r, shareToken, p) {
+		httputil.WriteError(w, http.StatusNotFound, "playlist not found")
+		return
+	}
+	if !h.consumeViewerCode(w, r, shareToken, req.Email, req.Code) {
+		return
+	}
+	setVerifiedEmailGateCookie(w, h.hmacSecret, shareToken, req.Email, h.secureCookies)
 	w.WriteHeader(http.StatusOK)
 }

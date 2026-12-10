@@ -634,6 +634,7 @@ func (s *Server) routes() {
 		s.router.Get("/embed/playlist/{shareToken}", s.videoHandler.PlaylistEmbedPage)
 		s.router.With(watchAuthLimiter.Middleware, maxBodySize(64*1024)).Post("/api/watch/playlist/{shareToken}/verify", s.videoHandler.VerifyPlaylistWatchPassword)
 		s.router.With(watchAuthLimiter.Middleware, maxBodySize(64*1024)).Post("/api/watch/playlist/{shareToken}/identify", s.videoHandler.IdentifyPlaylistViewer)
+		s.router.With(watchAuthLimiter.Middleware, maxBodySize(64*1024)).Post("/api/watch/playlist/{shareToken}/identify/confirm", s.videoHandler.ConfirmPlaylistViewer)
 
 		if s.billingHandlers != nil {
 			s.router.Post("/api/webhooks/creem", s.billingHandlers.Webhook)

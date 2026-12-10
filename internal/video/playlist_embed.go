@@ -698,7 +698,7 @@ func (h *Handler) PlaylistEmbedPage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	videoItems, err := h.loadPlaylistVideos(r.Context(), playlistID)
+	videoItems, err := h.loadPlaylistVideos(r, playlistID)
 	if err != nil {
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return

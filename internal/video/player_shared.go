@@ -925,6 +925,12 @@ const playlistJS = `
         function switchVideo(index) {
             if (index < 0 || index >= videos.length) return;
             cancelCountdown();
+            // A locked video needs its own email gate's code, so open its page.
+            // shortcut: auto-advance into a locked video stops (pop-ups need a click); show an in-player prompt if viewers trip on it.
+            if (videos[index].locked) {
+                window.open('/watch/' + videos[index].shareToken, '_blank', 'noopener');
+                return;
+            }
             currentIndex = index;
             var v = videos[index];
 

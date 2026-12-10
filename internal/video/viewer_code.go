@@ -136,6 +136,15 @@ func (h *Handler) emailGateAccess(r *http.Request, shareToken string) (string, b
 	return email, true
 }
 
+func (h *Handler) hasVerifiedGateCookie(r *http.Request, shareToken string) bool {
+	cookie, err := r.Cookie(emailGateCookieName(shareToken))
+	if err != nil {
+		return false
+	}
+	_, ok := verifyVerifiedEmailGateCookie(h.hmacSecret, shareToken, cookie.Value, time.Now())
+	return ok
+}
+
 func isJSONRequest(r *http.Request) bool {
 	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	return err == nil && mediaType == "application/json"
