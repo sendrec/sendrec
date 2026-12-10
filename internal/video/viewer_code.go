@@ -160,33 +160,12 @@ func (h *Handler) issueViewerCode(w http.ResponseWriter, r *http.Request, shareT
 	ctx := r.Context()
 	key := strings.ToLower(email)
 
-	var others int
-	if err := h.db.QueryRow(ctx,
-		`SELECT COUNT(*) FROM viewer_email_codes
-		 WHERE share_token = $1 AND email <> $2 AND window_started_at > now() - interval '24 hours'`,
-		shareToken, key,
-	).Scan(&others); err != nil {
-		httputil.WriteError(w, http.StatusInternalServerError, "couldn't send the code, try again")
-		return
-	}
-	if others >= maxCodeAddressesPerLinkPerDay {
-		httputil.WriteError(w, http.StatusTooManyRequests, "this link has sent too many codes today, try again tomorrow")
-		return
-	}
-
 	code, err := newViewerCode()
 	if err != nil {
 		httputil.WriteError(w, http.StatusInternalServerError, "couldn't send the code, try again")
 		return
 	}
-	var sends int
-	err = h.db.QueryRow(ctx, issueViewerCodeSQL, shareToken, key, viewerCodeHash(h.hmacSecret, shareToken, key, code)).Scan(&sends)
-	if errors.Is(err, pgx.ErrNoRows) {
-		httputil.WriteError(w, http.StatusTooManyRequests, "too many codes sent to this address, try again in an hour")
-		return
-	}
-	if err != nil {
-		httputil.WriteError(w, http.StatusInternalServerError, "couldn't send the code, try again")
+	if !h.reserveViewerCode(ctx, w, shareToken, key, viewerCodeHash(h.hmacSecret, shareToken, key, code)) {
 		return
 	}
 
@@ -203,6 +182,59 @@ func (h *Handler) issueViewerCode(w http.ResponseWriter, r *http.Request, shareT
 		return
 	}
 	httputil.WriteJSON(w, http.StatusAccepted, map[string]bool{"verificationRequired": true})
+}
+
+// reserveViewerCode stores the code if both send limits allow it. It writes
+// the error response and returns false when they don't. The daily cap is a
+// count followed by an insert, so sends for one link take a lock first;
+// otherwise parallel requests would all see room under the cap.
+func (h *Handler) reserveViewerCode(ctx context.Context, w http.ResponseWriter, shareToken, key, hash string) bool {
+	pool, ok := h.db.(interface {
+		Begin(context.Context) (pgx.Tx, error)
+	})
+	if !ok {
+		httputil.WriteError(w, http.StatusInternalServerError, "couldn't send the code, try again")
+		return false
+	}
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		httputil.WriteError(w, http.StatusInternalServerError, "couldn't send the code, try again")
+		return false
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "viewer-code:"+shareToken); err != nil {
+		httputil.WriteError(w, http.StatusInternalServerError, "couldn't send the code, try again")
+		return false
+	}
+	var others int
+	if err := tx.QueryRow(ctx,
+		`SELECT COUNT(*) FROM viewer_email_codes
+		 WHERE share_token = $1 AND email <> $2 AND window_started_at > now() - interval '24 hours'`,
+		shareToken, key,
+	).Scan(&others); err != nil {
+		httputil.WriteError(w, http.StatusInternalServerError, "couldn't send the code, try again")
+		return false
+	}
+	if others >= maxCodeAddressesPerLinkPerDay {
+		httputil.WriteError(w, http.StatusTooManyRequests, "this link has sent too many codes today, try again tomorrow")
+		return false
+	}
+	var sends int
+	err = tx.QueryRow(ctx, issueViewerCodeSQL, shareToken, key, hash).Scan(&sends)
+	if errors.Is(err, pgx.ErrNoRows) {
+		httputil.WriteError(w, http.StatusTooManyRequests, "too many codes sent to this address, try again in an hour")
+		return false
+	}
+	if err != nil {
+		httputil.WriteError(w, http.StatusInternalServerError, "couldn't send the code, try again")
+		return false
+	}
+	if err := tx.Commit(ctx); err != nil {
+		httputil.WriteError(w, http.StatusInternalServerError, "couldn't send the code, try again")
+		return false
+	}
+	return true
 }
 
 // consumeViewerCode checks a code and uses it up. It writes the error

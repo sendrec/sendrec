@@ -62,12 +62,25 @@ func newCodeHandler(t *testing.T, sender *fakeCodeSender) (*Handler, pgxmock.Pgx
 }
 
 func expectCodeIssued(mock pgxmock.PgxPoolIface, email string) {
+	expectCodeIssuedFor(mock, gateToken, email)
+}
+
+func expectCodeLimitCheck(mock pgxmock.PgxPoolIface, token, email string, others int) {
+	mock.ExpectBegin()
+	mock.ExpectExec(`SELECT pg_advisory_xact_lock`).
+		WithArgs("viewer-code:" + token).
+		WillReturnResult(pgxmock.NewResult("SELECT", 1))
 	mock.ExpectQuery(`SELECT COUNT\(\*\) FROM viewer_email_codes`).
-		WithArgs(gateToken, email).
-		WillReturnRows(pgxmock.NewRows([]string{"count"}).AddRow(0))
+		WithArgs(token, email).
+		WillReturnRows(pgxmock.NewRows([]string{"count"}).AddRow(others))
+}
+
+func expectCodeIssuedFor(mock pgxmock.PgxPoolIface, token, email string) {
+	expectCodeLimitCheck(mock, token, email, 0)
 	mock.ExpectQuery(`INSERT INTO viewer_email_codes`).
-		WithArgs(gateToken, email, pgxmock.AnyArg()).
+		WithArgs(token, email, pgxmock.AnyArg()).
 		WillReturnRows(pgxmock.NewRows([]string{"sends"}).AddRow(1))
+	mock.ExpectCommit()
 }
 
 func gateCookieFrom(rec *httptest.ResponseRecorder) *http.Cookie {
@@ -122,12 +135,11 @@ func TestIdentifyViewer_VerificationOn_HourlyLimit(t *testing.T) {
 	sender := &fakeCodeSender{hasBackend: true}
 	h, mock := newCodeHandler(t, sender)
 	expectGateVideo(mock, true, true)
-	mock.ExpectQuery(`SELECT COUNT\(\*\) FROM viewer_email_codes`).
-		WithArgs(gateToken, "alice@example.com").
-		WillReturnRows(pgxmock.NewRows([]string{"count"}).AddRow(0))
+	expectCodeLimitCheck(mock, gateToken, "alice@example.com", 0)
 	mock.ExpectQuery(`INSERT INTO viewer_email_codes`).
 		WithArgs(gateToken, "alice@example.com", pgxmock.AnyArg()).
 		WillReturnError(pgx.ErrNoRows)
+	mock.ExpectRollback()
 
 	rec := postVideoIdentify(h, "alice@example.com")
 
@@ -143,9 +155,8 @@ func TestIdentifyViewer_VerificationOn_DailyCapPerLink(t *testing.T) {
 	sender := &fakeCodeSender{hasBackend: true}
 	h, mock := newCodeHandler(t, sender)
 	expectGateVideo(mock, true, true)
-	mock.ExpectQuery(`SELECT COUNT\(\*\) FROM viewer_email_codes`).
-		WithArgs(gateToken, "alice@example.com").
-		WillReturnRows(pgxmock.NewRows([]string{"count"}).AddRow(maxCodeAddressesPerLinkPerDay))
+	expectCodeLimitCheck(mock, gateToken, "alice@example.com", maxCodeAddressesPerLinkPerDay)
+	mock.ExpectRollback()
 
 	rec := postVideoIdentify(h, "alice@example.com")
 
@@ -375,12 +386,7 @@ func TestIdentifyPlaylistViewer_VerificationOn_SendsCode(t *testing.T) {
 	sender := &fakeCodeSender{hasBackend: true}
 	h, mock := newCodeHandler(t, sender)
 	expectGatePlaylist(mock, true, true)
-	mock.ExpectQuery(`SELECT COUNT\(\*\) FROM viewer_email_codes`).
-		WithArgs(playlistGateToken, "viewer@example.com").
-		WillReturnRows(pgxmock.NewRows([]string{"count"}).AddRow(0))
-	mock.ExpectQuery(`INSERT INTO viewer_email_codes`).
-		WithArgs(playlistGateToken, "viewer@example.com", pgxmock.AnyArg()).
-		WillReturnRows(pgxmock.NewRows([]string{"sends"}).AddRow(1))
+	expectCodeIssuedFor(mock, playlistGateToken, "viewer@example.com")
 
 	rec := postJSON(h.IdentifyPlaylistViewer, "/api/watch/playlist/{shareToken}/identify", "/api/watch/playlist/"+playlistGateToken+"/identify", map[string]string{"email": "viewer@example.com"})
 
@@ -481,5 +487,41 @@ func TestLoadPlaylistVideos_LocksVideosThatNeedACode(t *testing.T) {
 	}
 	if items[1].VideoURL != "" || items[1].ThumbnailURL != "" || !items[1].Locked {
 		t.Errorf("a gated video that needs a code leaked through the playlist: %+v", items[1])
+	}
+}
+
+func TestPlaylistPages_LockedFirstVideoLinksToItsGate(t *testing.T) {
+	render := map[string]func(videos []playlistWatchVideoItem) (string, error){
+		"watch": func(videos []playlistWatchVideoItem) (string, error) {
+			var b strings.Builder
+			err := playlistWatchTemplate.Execute(&b, playlistWatchData{Title: "p", Videos: videos, VideosJSON: "[]"})
+			return b.String(), err
+		},
+		"embed": func(videos []playlistWatchVideoItem) (string, error) {
+			var b strings.Builder
+			err := playlistEmbedTemplate.Execute(&b, playlistEmbedData{Title: "p", Videos: videos, VideosJSON: "[]"})
+			return b.String(), err
+		},
+	}
+	for name, fn := range render {
+		t.Run(name, func(t *testing.T) {
+			locked, err := fn([]playlistWatchVideoItem{{ID: "v1", Title: "Gated", ShareToken: "vtokgated123", Locked: true}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(locked, `<video id="player" playsinline></video>`) {
+				t.Error("a locked first video should render the player without a source")
+			}
+			if !strings.Contains(locked, "Verify your email to watch") || !strings.Contains(locked, "showLocked(videos[0])") {
+				t.Error("a locked first video should show a link to its email gate")
+			}
+			open, err := fn([]playlistWatchVideoItem{{ID: "v1", Title: "Open", ShareToken: "vtokopen1234", VideoURL: "https://s3.example.com/v.mp4"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(open, `<video id="player" playsinline src="https://s3.example.com/v.mp4"></video>`) {
+				t.Error("an open first video should still load its media")
+			}
+		})
 	}
 }

@@ -137,3 +137,47 @@ func TestViewerCode_DB_WorkspaceSettingDecidesLegacyCookies(t *testing.T) {
 		t.Fatal("a verified cookie should pass")
 	}
 }
+
+func TestViewerCode_DB_DailyCapWaitsForInFlightSend(t *testing.T) {
+	pool := brandingTestDB(t)
+	userID, _ := seedUserAndOrg(t, pool)
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx, `UPDATE users SET verify_viewer_emails = true WHERE id = $1`, userID); err != nil {
+		t.Fatal(err)
+	}
+	seedGatedVideo(t, pool, userID, nil, gateToken)
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO viewer_email_codes (share_token, email, code_hash, expires_at)
+		 SELECT $1, 'seed' || g || '@example.com', 'x', now() FROM generate_series(1, $2) g`,
+		gateToken, maxCodeAddressesPerLinkPerDay-1,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	// Another send for this link is mid-transaction and takes the last slot.
+	inFlight, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = inFlight.Rollback(ctx) }()
+	if _, err := inFlight.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "viewer-code:"+gateToken); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := inFlight.Exec(ctx,
+		`INSERT INTO viewer_email_codes (share_token, email, code_hash, expires_at) VALUES ($1, 'first@example.com', 'x', now())`,
+		gateToken,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	h := dbCodeHandler(pool, &fakeCodeSender{hasBackend: true})
+	done := make(chan int, 1)
+	go func() { done <- postVideoIdentify(h, "second@example.com").Code }()
+	time.Sleep(200 * time.Millisecond)
+	if err := inFlight.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if code := <-done; code != http.StatusTooManyRequests {
+		t.Fatalf("expected the second send to wait and hit the daily cap, got %d", code)
+	}
+}
