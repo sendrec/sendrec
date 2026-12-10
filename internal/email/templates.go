@@ -28,6 +28,7 @@ const (
 	MailKindOrgInvite           = "org-invite"
 	MailKindRetentionWarning    = "retention-warning"
 	MailKindInvoiceEmailChanged = "invoice-email-changed"
+	MailKindViewerCode          = "viewer-code"
 )
 
 var mailKinds = []string{
@@ -42,6 +43,7 @@ var mailKinds = []string{
 	MailKindOrgInvite,
 	MailKindRetentionWarning,
 	MailKindInvoiceEmailChanged,
+	MailKindViewerCode,
 }
 
 const sendrecGitHubURL = "https://github.com/sendrec/sendrec"
@@ -120,6 +122,13 @@ type InvoiceEmailChangedData struct {
 	NewEmail string
 }
 
+// ViewerCodeData is the template data for the one-time code a viewer enters
+// at an email gate. It carries no video title: the address is not yet
+// proven, and the title is the sender's content.
+type ViewerCodeData struct {
+	Code string
+}
+
 // RetentionWarningData is the template data for retention-warning emails.
 type RetentionWarningData struct {
 	Videos     []RetentionVideoSummary
@@ -138,6 +147,7 @@ var builtinSubjects = map[string]string{
 	MailKindOrgInvite:           "Join {{.OrgName}} on SendRec",
 	MailKindRetentionWarning:    "Videos scheduled for deletion",
 	MailKindInvoiceEmailChanged: "Your SendRec invoice email was changed",
+	MailKindViewerCode:          "Your SendRec code: {{.Code}}",
 }
 
 var builtinHTML = map[string]string{
@@ -153,6 +163,7 @@ var builtinHTML = map[string]string{
 	MailKindOrgInvite:           `<p>Hi,</p><p><strong>{{.InviterName}}</strong> has invited you to join <strong>{{.OrgName}}</strong> on SendRec.</p><p><a href="{{.AcceptLink}}">Accept invitation</a></p>`,
 	MailKindRetentionWarning:    `<p>Hi,</p><p>The following videos will be deleted on <strong>{{.ExpiryDate}}</strong>: {{range $i, $v := .Videos}}{{if $i}}, {{end}}{{$v.Title}}{{end}}.</p><p>To keep a video, pin it. To stop automatic deletion, set Auto-delete to Off under Data Retention in your Settings; for a workspace video, a workspace admin changes it in the workspace settings.</p>`,
 	MailKindInvoiceEmailChanged: `<p>Hi,</p><p>SendRec receipts and invoices will now go to <strong>{{.NewEmail}}</strong>, and that address can sign in to the billing portal. This address no longer receives them.</p><p>If you didn't make this change, sign in to SendRec, change it back under Billing, and reset your password.</p>`,
+	MailKindViewerCode:          `<p>Hi,</p><p>Your code to watch a video shared with you on SendRec is:</p><p style="font-size:24px;font-weight:bold;letter-spacing:4px">{{.Code}}</p><p>It expires in 10 minutes. If you didn't ask for it, you can ignore this email.</p>`,
 }
 
 func mustText(name, src string) *texttemplate.Template {
@@ -194,6 +205,8 @@ func sampleData(kind string) any {
 		return RetentionWarningData{}
 	case MailKindInvoiceEmailChanged:
 		return InvoiceEmailChangedData{}
+	case MailKindViewerCode:
+		return ViewerCodeData{}
 	default:
 		return struct{}{}
 	}
