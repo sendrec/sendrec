@@ -181,3 +181,43 @@ func TestViewerCode_DB_DailyCapWaitsForInFlightSend(t *testing.T) {
 		t.Fatalf("expected the second send to wait and hit the daily cap, got %d", code)
 	}
 }
+
+func TestViewerCode_DB_UsedCodeStaysUsedForAnEarlierRequest(t *testing.T) {
+	pool := brandingTestDB(t)
+	userID, _ := seedUserAndOrg(t, pool)
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx, `UPDATE users SET verify_viewer_emails = true WHERE id = $1`, userID); err != nil {
+		t.Fatal(err)
+	}
+	seedGatedVideo(t, pool, userID, nil, gateToken)
+	sender := &fakeCodeSender{hasBackend: true}
+	h := dbCodeHandler(pool, sender)
+	if rec := postVideoIdentify(h, "alice@example.com"); rec.Code != http.StatusAccepted {
+		t.Fatalf("identify: %d %s", rec.Code, rec.Body.String())
+	}
+	sent, _ := sender.last()
+
+	// A second confirm whose transaction began first: now() is fixed when a
+	// transaction starts, so it reads an earlier clock than the confirm that wins.
+	earlier, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = earlier.Rollback(ctx) }()
+	if _, err := earlier.Exec(ctx, `SELECT now()`); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(10 * time.Millisecond)
+
+	if rec := postVideoConfirm(h, "alice@example.com", sent.code); rec.Code != http.StatusOK {
+		t.Fatalf("confirm: %d %s", rec.Code, rec.Body.String())
+	}
+	tag, err := earlier.Exec(ctx, useViewerCodeSQL, gateToken, "alice@example.com",
+		viewerCodeHash(testHMACSecret, gateToken, "alice@example.com", sent.code))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tag.RowsAffected() != 0 {
+		t.Fatal("a code already used was accepted again by a request that started earlier")
+	}
+}

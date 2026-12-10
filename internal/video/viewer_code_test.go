@@ -191,7 +191,7 @@ func TestConfirmViewer_RightCodeSetsVerifiedCookieAndRecordsViewer(t *testing.T)
 	mock.ExpectQuery(`UPDATE viewer_email_codes SET attempts = attempts \+ 1`).
 		WithArgs(gateToken, "alice@example.com").
 		WillReturnRows(pgxmock.NewRows([]string{"code_hash", "attempts"}).AddRow(hash, 1))
-	mock.ExpectExec(`UPDATE viewer_email_codes SET expires_at = now\(\)`).
+	mock.ExpectExec(`UPDATE viewer_email_codes SET expires_at = '-infinity'`).
 		WithArgs(gateToken, "alice@example.com", hash).
 		WillReturnResult(pgxmock.NewResult("UPDATE", 1))
 	// A verified confirm moves an older unverified row to this browser.
@@ -270,7 +270,7 @@ func TestConfirmViewer_ConcurrentConfirmLosesRace(t *testing.T) {
 	mock.ExpectQuery(`UPDATE viewer_email_codes SET attempts = attempts \+ 1`).
 		WithArgs(gateToken, "alice@example.com").
 		WillReturnRows(pgxmock.NewRows([]string{"code_hash", "attempts"}).AddRow(hash, 1))
-	mock.ExpectExec(`UPDATE viewer_email_codes SET expires_at = now\(\)`).
+	mock.ExpectExec(`UPDATE viewer_email_codes SET expires_at = '-infinity'`).
 		WithArgs(gateToken, "alice@example.com", hash).
 		WillReturnResult(pgxmock.NewResult("UPDATE", 0))
 
@@ -426,7 +426,7 @@ func TestConfirmPlaylistViewer_SetsVerifiedCookieWithoutViewerRow(t *testing.T) 
 	mock.ExpectQuery(`UPDATE viewer_email_codes SET attempts = attempts \+ 1`).
 		WithArgs(playlistGateToken, "viewer@example.com").
 		WillReturnRows(pgxmock.NewRows([]string{"code_hash", "attempts"}).AddRow(hash, 1))
-	mock.ExpectExec(`UPDATE viewer_email_codes SET expires_at = now\(\)`).
+	mock.ExpectExec(`UPDATE viewer_email_codes SET expires_at = '-infinity'`).
 		WithArgs(playlistGateToken, "viewer@example.com", hash).
 		WillReturnResult(pgxmock.NewResult("UPDATE", 1))
 
