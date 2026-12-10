@@ -2135,6 +2135,94 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
 
+  /api/settings/viewer-verification:
+    get:
+      tags: [Settings]
+      summary: Get viewer email verification
+      description: >-
+        Whether email-gated videos and playlists in this workspace make viewers confirm their address
+        with a one-time emailed code. The workspace is the organization named by X-Organization-Id,
+        otherwise the personal account. `unavailable` says why it can't be turned on: `plan` (hosted
+        Free plan) or `email` (the server can't send mail).
+      operationId: getViewerVerification
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: X-Organization-Id
+          in: header
+          required: false
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Current setting
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [enabled, available]
+                properties:
+                  enabled:
+                    type: boolean
+                  available:
+                    type: boolean
+                  unavailable:
+                    type: string
+                    enum: [plan, email]
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+    put:
+      tags: [Settings]
+      summary: Turn viewer email verification on or off
+      description: >-
+        Applies to every email-gated video and playlist in the workspace, existing and future. Changing an
+        organization's setting needs the owner or admin role. Turning it off always works.
+      operationId: setViewerVerification
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: X-Organization-Id
+          in: header
+          required: false
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled]
+              properties:
+                enabled:
+                  type: boolean
+      responses:
+        "204":
+          description: Setting saved
+        "400":
+          description: Invalid request body
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Not an owner or admin, or the hosted workspace is on the Free plan
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: The server has no email delivery configured
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
   /api/settings/branding:
     get:
       tags: [Settings]

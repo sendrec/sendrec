@@ -143,6 +143,9 @@ func New(cfg Config) *Server {
 		// Strict, so a failed AAAA lookup next to an empty A answer counts as a
 		// resolver error, not as a domain with no address.
 		s.videoHandler.SetMailResolver(&net.Resolver{StrictErrors: true})
+		if sender, ok := cfg.EmailSender.(video.ViewerCodeSender); ok {
+			s.videoHandler.SetViewerCodeSender(sender)
+		}
 		if cfg.CommentNotifier != nil {
 			s.videoHandler.SetCommentNotifier(cfg.CommentNotifier)
 		}
@@ -443,6 +446,8 @@ func (s *Server) routes() {
 			r.Post("/notifications/test-webhook", s.videoHandler.TestWebhook)
 			r.Post("/notifications/regenerate-webhook-secret", s.videoHandler.RegenerateWebhookSecret)
 			r.Get("/notifications/webhook-deliveries", s.videoHandler.ListWebhookDeliveries)
+			r.Get("/viewer-verification", s.videoHandler.GetViewerVerification)
+			r.Put("/viewer-verification", s.videoHandler.PutViewerVerification)
 			r.Get("/branding", s.videoHandler.GetBrandingSettings)
 			r.Put("/branding", s.videoHandler.PutBrandingSettings)
 			r.Post("/branding/preview", s.videoHandler.CreateBrandingPreview)
