@@ -67,3 +67,9 @@ export interface ConfirmDialogSetter {
 export interface SharedSettingsProps {
   limits: LimitsResponse | null;
 }
+
+export interface ViewerVerification {
+  enabled: boolean;
+  available: boolean;
+  unavailable?: "plan" | "email";
+}

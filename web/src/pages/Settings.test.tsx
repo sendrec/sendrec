@@ -266,6 +266,7 @@ describe("Settings", () => {
       .mockRejectedValueOnce(new Error("Not Found")) // billing
       .mockResolvedValueOnce([]) // integrations
       .mockResolvedValueOnce({ identities: [], hasPassword: false }) // identities
+      .mockResolvedValueOnce(undefined) // viewer verification
       .mockResolvedValueOnce(undefined); // PATCH response
     renderSettings();
 
@@ -297,6 +298,7 @@ describe("Settings", () => {
       .mockRejectedValueOnce(new Error("Not Found")) // billing
       .mockResolvedValueOnce([]) // integrations
       .mockResolvedValueOnce({ identities: [], hasPassword: false }) // identities
+      .mockResolvedValueOnce(undefined) // viewer verification
       .mockRejectedValueOnce(new Error("Failed to update name"));
     renderSettings();
 
@@ -347,6 +349,7 @@ describe("Settings", () => {
       .mockRejectedValueOnce(new Error("Not Found")) // billing
       .mockResolvedValueOnce([]) // integrations
       .mockResolvedValueOnce({ identities: [], hasPassword: false }) // identities
+      .mockResolvedValueOnce(undefined) // viewer verification
       .mockResolvedValueOnce(undefined); // PATCH response
     renderSettings();
 
@@ -379,6 +382,7 @@ describe("Settings", () => {
       .mockRejectedValueOnce(new Error("Not Found")) // billing
       .mockResolvedValueOnce([]) // integrations
       .mockResolvedValueOnce({ identities: [], hasPassword: false }) // identities
+      .mockResolvedValueOnce(undefined) // viewer verification
       .mockResolvedValueOnce(undefined); // PATCH response
     renderSettings();
 
@@ -444,6 +448,7 @@ describe("Settings", () => {
       .mockRejectedValueOnce(new Error("Not Found")) // billing
       .mockResolvedValueOnce([]) // integrations
       .mockResolvedValueOnce({ identities: [], hasPassword: false }) // identities
+      .mockResolvedValueOnce(undefined) // viewer verification
       .mockResolvedValueOnce(undefined); // PUT response
     renderSettings();
 
@@ -471,6 +476,7 @@ describe("Settings", () => {
       .mockRejectedValueOnce(new Error("Not Found")) // billing
       .mockResolvedValueOnce([]) // integrations
       .mockResolvedValueOnce({ identities: [], hasPassword: false }) // identities
+      .mockResolvedValueOnce(undefined) // viewer verification
       .mockResolvedValueOnce(undefined); // PUT response
     renderSettings();
 
@@ -547,6 +553,7 @@ describe("Settings", () => {
       .mockRejectedValueOnce(new Error("Not Found")) // billing
       .mockResolvedValueOnce([]) // integrations
       .mockResolvedValueOnce({ identities: [], hasPassword: false }) // identities
+      .mockResolvedValueOnce(undefined) // viewer verification
       .mockResolvedValueOnce(undefined); // PUT response
     renderSettings();
 
@@ -792,6 +799,7 @@ describe("Settings", () => {
       .mockRejectedValueOnce(new Error("Not Found")) // billing
       .mockResolvedValueOnce([]) // integrations
       .mockResolvedValueOnce({ identities: [], hasPassword: false }) // identities
+      .mockResolvedValueOnce(undefined) // viewer verification
       .mockResolvedValueOnce({ id: "new-key-1", key: "sr_abc123", name: "Test Key", createdAt: "2026-02-16T10:00:00Z" });
     renderSettings();
 
@@ -821,6 +829,7 @@ describe("Settings", () => {
       .mockRejectedValueOnce(new Error("Not Found")) // billing
       .mockResolvedValueOnce([]) // integrations
       .mockResolvedValueOnce({ identities: [], hasPassword: false }) // identities
+      .mockResolvedValueOnce(undefined) // viewer verification
       .mockResolvedValueOnce(undefined); // DELETE response
     renderSettings();
 
@@ -865,6 +874,7 @@ describe("Settings", () => {
       .mockRejectedValueOnce(new Error("Not Found")) // billing
       .mockResolvedValueOnce([]) // integrations
       .mockResolvedValueOnce({ identities: [], hasPassword: false }) // identities
+      .mockResolvedValueOnce(undefined) // viewer verification
       .mockResolvedValueOnce(undefined); // PUT response
     renderSettings();
 
@@ -898,6 +908,7 @@ describe("Settings", () => {
       .mockRejectedValueOnce(new Error("Not Found")) // billing
       .mockResolvedValueOnce([]) // integrations
       .mockResolvedValueOnce({ identities: [], hasPassword: false }) // identities
+      .mockResolvedValueOnce(undefined) // viewer verification
       .mockRejectedValueOnce(new Error("maximum number of API keys reached"));
     renderSettings();
 
@@ -939,6 +950,7 @@ describe("Settings", () => {
       .mockRejectedValueOnce(new Error("Not Found")) // billing
       .mockResolvedValueOnce([]) // integrations
       .mockResolvedValueOnce({ identities: [], hasPassword: false }) // identities
+      .mockResolvedValueOnce(undefined) // viewer verification
       .mockResolvedValueOnce(undefined); // PUT response
     renderSettings();
 
@@ -977,6 +989,7 @@ describe("Settings", () => {
       .mockRejectedValueOnce(new Error("Not Found")) // billing
       .mockResolvedValueOnce([]) // integrations
       .mockResolvedValueOnce({ identities: [], hasPassword: false }) // identities
+      .mockResolvedValueOnce(undefined) // viewer verification
       .mockResolvedValueOnce(undefined); // POST test-slack response
     renderSettings();
 
@@ -1005,6 +1018,7 @@ describe("Settings", () => {
       .mockRejectedValueOnce(new Error("Not Found")) // billing
       .mockResolvedValueOnce([]) // integrations
       .mockResolvedValueOnce({ identities: [], hasPassword: false }) // identities
+      .mockResolvedValueOnce(undefined) // viewer verification
       .mockRejectedValueOnce(new Error("Invalid webhook URL"));
     renderSettings();
 
@@ -1033,6 +1047,7 @@ describe("Settings", () => {
       .mockRejectedValueOnce(new Error("Not Found")) // billing
       .mockResolvedValueOnce([]) // integrations
       .mockResolvedValueOnce({ identities: [], hasPassword: false }) // identities
+      .mockResolvedValueOnce(undefined) // viewer verification
       .mockResolvedValueOnce(undefined); // PUT response for clear
     renderSettings();
 
@@ -1163,6 +1178,7 @@ describe("Settings", () => {
         .mockRejectedValueOnce(new Error("Not Found")) // billing
         .mockResolvedValueOnce([]) // integrations
         .mockResolvedValueOnce({ identities: [], hasPassword: false }) // identities
+        .mockResolvedValueOnce(undefined) // viewer verification
         .mockResolvedValueOnce(undefined) // PUT notifications
         .mockResolvedValueOnce({ notificationMode: "off", webhookSecret: "whsec_abc123" }) // GET after save
         .mockResolvedValueOnce([]); // deliveries fetch triggered by savedWebhookUrl change
@@ -1207,6 +1223,7 @@ describe("Settings", () => {
         .mockRejectedValueOnce(new Error("Not Found")) // billing
         .mockResolvedValueOnce([]) // integrations
         .mockResolvedValueOnce({ identities: [], hasPassword: false }) // identities
+        .mockResolvedValueOnce(undefined) // viewer verification
         .mockResolvedValueOnce([
           {
             id: "del-1",
@@ -1254,6 +1271,7 @@ describe("Settings", () => {
         .mockRejectedValueOnce(new Error("Not Found")) // billing
         .mockResolvedValueOnce([]) // integrations
         .mockResolvedValueOnce({ identities: [], hasPassword: false }) // identities
+        .mockResolvedValueOnce(undefined) // viewer verification
         .mockResolvedValueOnce([]) // initial deliveries fetch
         .mockResolvedValueOnce(undefined) // POST test-webhook
         .mockResolvedValueOnce([{ // refreshed deliveries
@@ -1312,6 +1330,7 @@ describe("Settings", () => {
         .mockRejectedValueOnce(new Error("Not Found")) // billing
         .mockResolvedValueOnce([]) // integrations
         .mockResolvedValueOnce({ identities: [], hasPassword: false }) // identities
+        .mockResolvedValueOnce(undefined) // viewer verification
         .mockResolvedValueOnce([]); // deliveries
       renderSettings();
 
@@ -1338,6 +1357,7 @@ describe("Settings", () => {
         .mockRejectedValueOnce(new Error("Not Found")) // billing
         .mockResolvedValueOnce([]) // integrations
         .mockResolvedValueOnce({ identities: [], hasPassword: false }) // identities
+        .mockResolvedValueOnce(undefined) // viewer verification
         .mockResolvedValueOnce([]) // deliveries
         .mockResolvedValueOnce({ webhookSecret: "whsec_new" }); // regenerate response
       renderSettings();
@@ -1565,6 +1585,7 @@ describe("Settings", () => {
       .mockRejectedValueOnce(new Error("Not Found")) // billing
       .mockResolvedValueOnce([]) // integrations
       .mockResolvedValueOnce({ identities: [], hasPassword: false }) // identities
+      .mockResolvedValueOnce(undefined) // viewer verification
       .mockResolvedValueOnce({ message: "Settings updated" }); // PATCH /api/user
     renderSettings();
 
@@ -1626,6 +1647,7 @@ describe("Settings", () => {
       .mockRejectedValueOnce(new Error("Not Found")) // billing
       .mockResolvedValueOnce([]) // integrations
       .mockResolvedValueOnce({ identities: [], hasPassword: false }) // identities
+      .mockResolvedValueOnce(undefined) // viewer verification
       .mockResolvedValueOnce({ message: "Settings updated" }); // PATCH /api/user
     renderSettings();
 
@@ -1685,6 +1707,7 @@ describe("Settings", () => {
       .mockRejectedValueOnce(new Error("Not Found")) // billing
       .mockResolvedValueOnce([]) // integrations
       .mockResolvedValueOnce({ identities: [], hasPassword: false }) // identities
+      .mockResolvedValueOnce(undefined) // viewer verification
       .mockResolvedValueOnce({ message: "Settings updated" }); // PATCH /api/user
     renderSettings();
 
@@ -1744,6 +1767,7 @@ describe("Settings", () => {
         ],
         hasPassword: true,
       }) // identities
+      .mockResolvedValueOnce(undefined) // viewer verification
       .mockResolvedValueOnce(undefined); // DELETE response
     renderSettings();
 
