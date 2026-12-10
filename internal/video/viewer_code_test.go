@@ -1,0 +1,362 @@
+package video
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
+	"github.com/pashagolub/pgxmock/v6"
+)
+
+const gateToken = "validtoken1"
+
+var gateVideoColumns = []string{"id", "email_gate_enabled", "share_password", "share_expires_at", "verify_viewer_emails"}
+
+func gateVideoRow(gate, verify bool) *pgxmock.Rows {
+	expires := time.Now().Add(24 * time.Hour)
+	return pgxmock.NewRows(gateVideoColumns).AddRow("vid-1", gate, (*string)(nil), &expires, verify)
+}
+
+func expectGateVideo(mock pgxmock.PgxPoolIface, gate, verify bool) {
+	mock.ExpectQuery(`SELECT v.id, v.email_gate_enabled, v.share_password, v.share_expires_at,\s+COALESCE\(o.verify_viewer_emails, u.verify_viewer_emails\)`).
+		WithArgs(gateToken).
+		WillReturnRows(gateVideoRow(gate, verify))
+}
+
+func postJSON(handler http.HandlerFunc, pattern, path string, body any) *httptest.ResponseRecorder {
+	b, _ := json.Marshal(body)
+	r := chi.NewRouter()
+	r.Post(pattern, handler)
+	req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(b))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	return rec
+}
+
+func postVideoIdentify(h *Handler, email string) *httptest.ResponseRecorder {
+	return postJSON(h.IdentifyViewer, "/api/watch/{shareToken}/identify", "/api/watch/"+gateToken+"/identify", map[string]string{"email": email})
+}
+
+func postVideoConfirm(h *Handler, email, code string) *httptest.ResponseRecorder {
+	return postJSON(h.ConfirmViewer, "/api/watch/{shareToken}/identify/confirm", "/api/watch/"+gateToken+"/identify/confirm", map[string]string{"email": email, "code": code})
+}
+
+func newCodeHandler(t *testing.T, sender *fakeCodeSender) (*Handler, pgxmock.PgxPoolIface) {
+	t.Helper()
+	mock, err := pgxmock.NewPool()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(mock.Close)
+	h := NewHandler(mock, &mockStorage{}, testBaseURL, 0, 0, 0, 0, testHMACSecret, false)
+	h.SetViewerCodeSender(sender)
+	return h, mock
+}
+
+func expectCodeIssued(mock pgxmock.PgxPoolIface, email string) {
+	mock.ExpectQuery(`SELECT COUNT\(\*\) FROM viewer_email_codes`).
+		WithArgs(gateToken, email).
+		WillReturnRows(pgxmock.NewRows([]string{"count"}).AddRow(0))
+	mock.ExpectQuery(`INSERT INTO viewer_email_codes`).
+		WithArgs(gateToken, email, pgxmock.AnyArg()).
+		WillReturnRows(pgxmock.NewRows([]string{"sends"}).AddRow(1))
+}
+
+func gateCookieFrom(rec *httptest.ResponseRecorder) *http.Cookie {
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == emailGateCookieName(gateToken) {
+			return c
+		}
+	}
+	return nil
+}
+
+func TestIdentifyViewer_VerificationOn_SendsCodeAndSetsNoCookie(t *testing.T) {
+	sender := &fakeCodeSender{hasBackend: true}
+	h, mock := newCodeHandler(t, sender)
+	expectGateVideo(mock, true, true)
+	// The rate-limit key is the lowercased address.
+	expectCodeIssued(mock, "alice@example.com")
+
+	rec := postVideoIdentify(h, "Alice@Example.com")
+
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("expected 202, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if gateCookieFrom(rec) != nil {
+		t.Error("expected no gate cookie before the code is confirmed")
+	}
+	got, n := sender.last()
+	if n != 1 || got.to != "Alice@Example.com" || len(got.code) != 6 {
+		t.Errorf("expected one 6-digit code to the typed address, got %+v (%d sent)", got, n)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestIdentifyViewer_VerificationOn_GateOffSendsNothing(t *testing.T) {
+	sender := &fakeCodeSender{hasBackend: true}
+	h, mock := newCodeHandler(t, sender)
+	expectGateVideo(mock, false, true)
+
+	rec := postVideoIdentify(h, "alice@example.com")
+
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("expected 404, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if _, n := sender.last(); n != 0 {
+		t.Error("expected no code for a video without an email gate")
+	}
+}
+
+func TestIdentifyViewer_VerificationOn_HourlyLimit(t *testing.T) {
+	sender := &fakeCodeSender{hasBackend: true}
+	h, mock := newCodeHandler(t, sender)
+	expectGateVideo(mock, true, true)
+	mock.ExpectQuery(`SELECT COUNT\(\*\) FROM viewer_email_codes`).
+		WithArgs(gateToken, "alice@example.com").
+		WillReturnRows(pgxmock.NewRows([]string{"count"}).AddRow(0))
+	mock.ExpectQuery(`INSERT INTO viewer_email_codes`).
+		WithArgs(gateToken, "alice@example.com", pgxmock.AnyArg()).
+		WillReturnError(pgx.ErrNoRows)
+
+	rec := postVideoIdentify(h, "alice@example.com")
+
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("expected 429, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if _, n := sender.last(); n != 0 {
+		t.Error("expected no code past the hourly limit")
+	}
+}
+
+func TestIdentifyViewer_VerificationOn_DailyCapPerLink(t *testing.T) {
+	sender := &fakeCodeSender{hasBackend: true}
+	h, mock := newCodeHandler(t, sender)
+	expectGateVideo(mock, true, true)
+	mock.ExpectQuery(`SELECT COUNT\(\*\) FROM viewer_email_codes`).
+		WithArgs(gateToken, "alice@example.com").
+		WillReturnRows(pgxmock.NewRows([]string{"count"}).AddRow(maxCodeAddressesPerLinkPerDay))
+
+	rec := postVideoIdentify(h, "alice@example.com")
+
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("expected 429, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestIdentifyViewer_VerificationOn_SendFailureKeepsGateClosed(t *testing.T) {
+	sender := &fakeCodeSender{hasBackend: true, err: errors.New("smtp down")}
+	h, mock := newCodeHandler(t, sender)
+	expectGateVideo(mock, true, true)
+	expectCodeIssued(mock, "alice@example.com")
+
+	rec := postVideoIdentify(h, "alice@example.com")
+
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if gateCookieFrom(rec) != nil {
+		t.Error("expected no gate cookie when the code could not be sent")
+	}
+}
+
+func TestConfirmViewer_RightCodeSetsVerifiedCookieAndRecordsViewer(t *testing.T) {
+	h, mock := newCodeHandler(t, &fakeCodeSender{hasBackend: true})
+	hash := viewerCodeHash(testHMACSecret, gateToken, "alice@example.com", "042917")
+	expectGateVideo(mock, true, true)
+	mock.ExpectQuery(`UPDATE viewer_email_codes SET attempts = attempts \+ 1`).
+		WithArgs(gateToken, "alice@example.com").
+		WillReturnRows(pgxmock.NewRows([]string{"code_hash", "attempts"}).AddRow(hash, 1))
+	mock.ExpectExec(`UPDATE viewer_email_codes SET expires_at = now\(\)`).
+		WithArgs(gateToken, "alice@example.com", hash).
+		WillReturnResult(pgxmock.NewResult("UPDATE", 1))
+	// A verified confirm moves an older unverified row to this browser.
+	mock.ExpectExec(`INSERT INTO video_viewers .* ON CONFLICT \(video_id, email\) DO UPDATE SET viewer_hash = EXCLUDED.viewer_hash`).
+		WithArgs("vid-1", "Alice@example.com", pgxmock.AnyArg()).
+		WillReturnResult(pgxmock.NewResult("INSERT", 1))
+
+	rec := postVideoConfirm(h, "Alice@example.com", "042917")
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	c := gateCookieFrom(rec)
+	if c == nil {
+		t.Fatal("expected a gate cookie")
+	}
+	if email, ok := verifyVerifiedEmailGateCookie(testHMACSecret, gateToken, c.Value, time.Now()); !ok || email != "Alice@example.com" {
+		t.Errorf("expected a verified cookie for the address, got %q ok=%v", email, ok)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestConfirmViewer_WrongCode(t *testing.T) {
+	h, mock := newCodeHandler(t, &fakeCodeSender{hasBackend: true})
+	hash := viewerCodeHash(testHMACSecret, gateToken, "alice@example.com", "042917")
+	expectGateVideo(mock, true, true)
+	mock.ExpectQuery(`UPDATE viewer_email_codes SET attempts = attempts \+ 1`).
+		WithArgs(gateToken, "alice@example.com").
+		WillReturnRows(pgxmock.NewRows([]string{"code_hash", "attempts"}).AddRow(hash, 2))
+
+	rec := postVideoConfirm(h, "alice@example.com", "111111")
+
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "isn't right") {
+		t.Fatalf("expected 400 wrong code, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if gateCookieFrom(rec) != nil {
+		t.Error("expected no cookie for a wrong code")
+	}
+}
+
+func TestConfirmViewer_LastWrongAttemptAsksForNewCode(t *testing.T) {
+	h, mock := newCodeHandler(t, &fakeCodeSender{hasBackend: true})
+	hash := viewerCodeHash(testHMACSecret, gateToken, "alice@example.com", "042917")
+	expectGateVideo(mock, true, true)
+	mock.ExpectQuery(`UPDATE viewer_email_codes SET attempts = attempts \+ 1`).
+		WithArgs(gateToken, "alice@example.com").
+		WillReturnRows(pgxmock.NewRows([]string{"code_hash", "attempts"}).AddRow(hash, maxCodeAttempts))
+
+	rec := postVideoConfirm(h, "alice@example.com", "111111")
+
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "new code") {
+		t.Fatalf("expected 400 asking for a new code, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestConfirmViewer_NoLiveCode(t *testing.T) {
+	h, mock := newCodeHandler(t, &fakeCodeSender{hasBackend: true})
+	expectGateVideo(mock, true, true)
+	mock.ExpectQuery(`UPDATE viewer_email_codes SET attempts = attempts \+ 1`).
+		WithArgs(gateToken, "alice@example.com").
+		WillReturnError(pgx.ErrNoRows)
+
+	rec := postVideoConfirm(h, "alice@example.com", "042917")
+
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "new one") {
+		t.Fatalf("expected 400 expired, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestConfirmViewer_ConcurrentConfirmLosesRace(t *testing.T) {
+	h, mock := newCodeHandler(t, &fakeCodeSender{hasBackend: true})
+	hash := viewerCodeHash(testHMACSecret, gateToken, "alice@example.com", "042917")
+	expectGateVideo(mock, true, true)
+	mock.ExpectQuery(`UPDATE viewer_email_codes SET attempts = attempts \+ 1`).
+		WithArgs(gateToken, "alice@example.com").
+		WillReturnRows(pgxmock.NewRows([]string{"code_hash", "attempts"}).AddRow(hash, 1))
+	mock.ExpectExec(`UPDATE viewer_email_codes SET expires_at = now\(\)`).
+		WithArgs(gateToken, "alice@example.com", hash).
+		WillReturnResult(pgxmock.NewResult("UPDATE", 0))
+
+	rec := postVideoConfirm(h, "alice@example.com", "042917")
+
+	if rec.Code != http.StatusBadRequest || gateCookieFrom(rec) != nil {
+		t.Fatalf("expected the second confirm of one code to fail, got %d", rec.Code)
+	}
+}
+
+func TestConfirmViewer_MalformedCodeSkipsDB(t *testing.T) {
+	h, mock := newCodeHandler(t, &fakeCodeSender{hasBackend: true})
+	rec := postVideoConfirm(h, "alice@example.com", "12ab56")
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400, got %d", rec.Code)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestVerifiedEmailGateCookie(t *testing.T) {
+	now := time.Now()
+	v := signVerifiedEmailGateCookie(testHMACSecret, gateToken, "a|b@example.com", now.Add(time.Hour))
+	if email, ok := verifyVerifiedEmailGateCookie(testHMACSecret, gateToken, v, now); !ok || email != "a|b@example.com" {
+		t.Fatalf("expected round trip, got %q ok=%v", email, ok)
+	}
+	if _, ok := verifyVerifiedEmailGateCookie(testHMACSecret, gateToken, v, now.Add(2*time.Hour)); ok {
+		t.Error("expected an expired cookie to fail")
+	}
+	if _, ok := verifyVerifiedEmailGateCookie(testHMACSecret, "othertoken1", v, now); ok {
+		t.Error("expected a cookie for another link to fail")
+	}
+	legacy := signEmailGateCookie(testHMACSecret, gateToken, "alice@example.com")
+	if _, ok := verifyVerifiedEmailGateCookie(testHMACSecret, gateToken, legacy, now); ok {
+		t.Error("an unverified cookie must not pass as verified")
+	}
+	if _, ok := verifyEmailGateCookie(testHMACSecret, gateToken, v); ok {
+		t.Error("a verified cookie must not parse as an unverified one")
+	}
+}
+
+func gateRequest(cookieValue string) *http.Request {
+	req := httptest.NewRequest(http.MethodGet, "/watch/"+gateToken, nil)
+	if cookieValue != "" {
+		req.AddCookie(&http.Cookie{Name: emailGateCookieName(gateToken), Value: cookieValue})
+	}
+	return req
+}
+
+func TestEmailGateAccess(t *testing.T) {
+	legacy := signEmailGateCookie(testHMACSecret, gateToken, "alice@example.com")
+	verified := signVerifiedEmailGateCookie(testHMACSecret, gateToken, "alice@example.com", time.Now().Add(time.Hour))
+	policy := `SELECT COALESCE\(\s+\(SELECT COALESCE\(o.verify_viewer_emails, u.verify_viewer_emails\) FROM videos v`
+
+	cases := []struct {
+		name   string
+		cookie string
+		expect func(pgxmock.PgxPoolIface)
+		want   bool
+	}{
+		{"no cookie", "", func(pgxmock.PgxPoolIface) {}, false},
+		{"verified cookie needs no lookup", verified, func(pgxmock.PgxPoolIface) {}, true},
+		{"legacy cookie, verification off", legacy, func(m pgxmock.PgxPoolIface) {
+			m.ExpectQuery(policy).WithArgs(gateToken).WillReturnRows(pgxmock.NewRows([]string{"v"}).AddRow(false))
+		}, true},
+		{"legacy cookie, verification on", legacy, func(m pgxmock.PgxPoolIface) {
+			m.ExpectQuery(policy).WithArgs(gateToken).WillReturnRows(pgxmock.NewRows([]string{"v"}).AddRow(true))
+		}, false},
+		{"legacy cookie, lookup fails", legacy, func(m pgxmock.PgxPoolIface) {
+			m.ExpectQuery(policy).WithArgs(gateToken).WillReturnError(errors.New("db down"))
+		}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h, mock := newCodeHandler(t, &fakeCodeSender{hasBackend: true})
+			tc.expect(mock)
+			if _, ok := h.emailGateAccess(gateRequest(tc.cookie), gateToken); ok != tc.want {
+				t.Errorf("expected access=%v, got %v", tc.want, ok)
+			}
+			if err := mock.ExpectationsWereMet(); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+}
+
+func TestEmailGatePage_HasCodeStep(t *testing.T) {
+	var buf bytes.Buffer
+	if err := emailGatePageTemplate.Execute(&buf, emailGatePageData{Title: "Demo", ShareToken: gateToken, Nonce: "n"}); err != nil {
+		t.Fatal(err)
+	}
+	page := buf.String()
+	// Every 2xx used to reload straight back into the gate; 202 must show the code step.
+	for _, want := range []string{`id="code-form"`, `res.status === 202`, `'/confirm'`, `/api/watch/` + gateToken + `/identify`} {
+		if !strings.Contains(page, want) {
+			t.Errorf("gate page is missing %q", want)
+		}
+	}
+}

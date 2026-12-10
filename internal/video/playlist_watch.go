@@ -97,13 +97,14 @@ var playlistWatchTemplate = template.Must(template.New("playlist-watch").Funcs(t
         .gate-container p { color: #94a3b8; margin-bottom: 1.5rem; }
         .gate-error { color: #ef4444; font-size: 0.875rem; margin-bottom: 1rem; display: none; }
         .gate-error.visible { display: block; }
-        .gate-container input[type="email"] {
+        .gate-container input.gate-input {
             width: 100%; padding: 0.75rem 1rem; border-radius: 8px;
             border: 1px solid #334155; background: var(--brand-surface); color: var(--brand-text);
             font-size: 1rem; margin-bottom: 1rem; outline: none;
         }
-        .gate-container input[type="email"]:focus { border-color: var(--brand-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand-accent) 10%, transparent); }
-        .gate-container input[type="email"]::placeholder { color: #94a3b8; opacity: 0.5; }
+        .gate-container input.gate-input:focus { border-color: var(--brand-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand-accent) 10%, transparent); }
+        .gate-container .gate-resend { background: none; color: #94a3b8; padding: 0.5rem; margin-top: 0.5rem; font-weight: 400; font-size: 0.875rem; text-decoration: underline; }
+        .gate-container input.gate-input::placeholder { color: #94a3b8; opacity: 0.5; }
         .gate-container button {
             width: 100%; background: var(--brand-accent); color: #fff; padding: 0.75rem 1.5rem;
             border: none; border-radius: 8px; font-size: 1rem; font-weight: 600; cursor: pointer;
@@ -546,34 +547,15 @@ var playlistWatchTemplate = template.Must(template.New("playlist-watch").Funcs(t
     <div class="gate-container">
         <div class="gate-icon">&#9993;</div>
         <h1>{{.Title}}</h1>
-        <p>Enter your email to watch this playlist</p>
+        <p id="gate-prompt">Enter your email to watch this playlist</p>
         <p class="gate-error" id="error-msg"></p>
         <form id="email-gate-form">
-            <input type="email" id="email-input" placeholder="you@example.com" required maxlength="254" autofocus>
+            <input class="gate-input" type="email" id="email-input" placeholder="you@example.com" required maxlength="254" autofocus>
             <button type="submit" id="submit-btn">Watch Playlist</button>
-        </form>
+        </form>` + emailGateCodeForm + `
         <div class="gate-branding">Sent with <a href="https://sendrec.eu" target="_blank" rel="noopener">SendRec</a></div>
     </div>
-    <script nonce="{{.Nonce}}">
-        document.getElementById('email-gate-form').addEventListener('submit', function(e) {
-            e.preventDefault();
-            var btn = document.getElementById('submit-btn');
-            var errEl = document.getElementById('error-msg');
-            var email = document.getElementById('email-input').value;
-            btn.disabled = true;
-            errEl.classList.remove('visible');
-            fetch('/api/watch/playlist/{{.ShareToken}}/identify', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({email: email})
-            }).then(function(r) {
-                if (r.ok) { window.location.reload(); }
-                else { return r.json().then(function(d) { errEl.textContent = d.error || 'Something went wrong'; errEl.classList.add('visible'); btn.disabled = false; }); }
-            }).catch(function() {
-                errEl.textContent = 'Something went wrong'; errEl.classList.add('visible'); btn.disabled = false;
-            });
-        });
-    </script>
+    <script nonce="{{.Nonce}}">` + emailGateScript("/api/watch/playlist/{{.ShareToken}}/identify") + `</script>
     {{else}}
     <div class="playlist-layout">
         <aside class="playlist-sidebar">
@@ -862,7 +844,7 @@ func (h *Handler) PlaylistWatchPage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if requireEmail {
-		if _, ok := hasValidEmailGateCookie(r, h.hmacSecret, shareToken); !ok {
+		if _, ok := h.emailGateAccess(r, shareToken); !ok {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			if err := playlistWatchTemplate.Execute(w, playlistWatchData{
 				Title:      title,

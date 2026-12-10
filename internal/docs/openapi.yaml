@@ -3132,6 +3132,11 @@ paths:
         The email must be a plain address on a dotted domain, and that domain must
         accept mail (an MX record other than a null MX, or an address record).
         DNS failures don't block the viewer.
+
+        When the video's workspace verifies viewer emails, this stores nothing and sets no
+        cookie. It emails a 6-digit code instead and answers 202; the viewer gets in through
+        `/identify/confirm`. Each address gets at most 3 codes an hour per link, and each link
+        mails at most 100 different addresses a day. This mode needs `Content-Type: application/json`.
       operationId: identifyViewer
       parameters:
         - name: shareToken
@@ -3153,6 +3158,8 @@ paths:
       responses:
         "200":
           description: Viewer identified, email gate cookie set
+        "202":
+          description: Verification required; a code was emailed to the address
         "400":
           description: Invalid email
           content:
@@ -3161,6 +3168,75 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
         "404":
           description: Video not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "415":
+          description: Verification mode needs a JSON body
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          description: Too many codes for this address or link
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: The code could not be sent
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/watch/{shareToken}/identify/confirm:
+    post:
+      tags: [Watch]
+      summary: Confirm a viewer's emailed code
+      description: |
+        Public endpoint. Checks the 6-digit code `/identify` emailed. A right code records the
+        viewer and sets a signed gate cookie for 7 days. A code works once, expires after
+        10 minutes, and allows 5 tries.
+      operationId: confirmViewer
+      parameters:
+        - name: shareToken
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, code]
+              properties:
+                email:
+                  type: string
+                  maxLength: 254
+                code:
+                  type: string
+                  pattern: "^[0-9]{6}$"
+      responses:
+        "200":
+          description: Code accepted, email gate cookie set
+        "400":
+          description: Wrong, expired or used code, or an invalid email
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Video not found or not email-gated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "415":
+          description: Needs a JSON body
           content:
             application/json:
               schema:

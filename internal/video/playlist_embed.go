@@ -586,13 +586,14 @@ var playlistEmbedEmailGateTemplate = template.Must(template.New("playlist-embed-
         h1 { font-size: 1.25rem; margin-bottom: 0.5rem; font-weight: 700; }
         p { color: #94a3b8; margin-bottom: 1rem; font-size: 0.875rem; }
         .error { color: #ef4444; font-size: 0.8rem; margin-bottom: 0.75rem; display: none; }
-        input[type="email"] {
+        input.gate-input {
             width: 100%; padding: 0.625rem 0.75rem; border-radius: 6px;
             border: 1px solid #334155; background: #1e293b; color: #fff;
             font-size: 0.875rem; margin-bottom: 0.75rem; outline: none;
         }
-        input[type="email"]:focus { border-color: var(--player-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--player-accent) 10%, transparent); }
-        input[type="email"]::placeholder { color: #94a3b8; opacity: 0.5; }
+        input.gate-input:focus { border-color: var(--player-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--player-accent) 10%, transparent); }
+        .gate-resend { background: none; color: #94a3b8; padding: 0.5rem; margin-top: 0.5rem; font-weight: 400; font-size: 0.875rem; text-decoration: underline; }
+        input.gate-input::placeholder { color: #94a3b8; opacity: 0.5; }
         button {
             width: 100%; background: var(--player-accent); color: #fff; padding: 0.625rem 1rem;
             border: none; border-radius: 6px; font-size: 0.875rem; font-weight: 600;
@@ -605,34 +606,15 @@ var playlistEmbedEmailGateTemplate = template.Must(template.New("playlist-embed-
 <body>
     <div class="container">
         <div class="gate-icon">&#9993;</div>
-        <h1>Enter your email to watch</h1>
+        <h1 id="gate-prompt">Enter your email to watch</h1>
         <p>{{.Title}}</p>
         <p class="error" id="error-msg"></p>
         <form id="email-gate-form">
-            <input type="email" id="email-input" placeholder="you@example.com" required maxlength="254" autofocus>
+            <input class="gate-input" type="email" id="email-input" placeholder="you@example.com" required maxlength="254" autofocus>
             <button type="submit" id="submit-btn">Watch Playlist</button>
-        </form>
+        </form>` + emailGateCodeForm + `
     </div>
-    <script nonce="{{.Nonce}}">
-        document.getElementById('email-gate-form').addEventListener('submit', function(e) {
-            e.preventDefault();
-            var btn = document.getElementById('submit-btn');
-            var errEl = document.getElementById('error-msg');
-            var email = document.getElementById('email-input').value;
-            btn.disabled = true;
-            errEl.style.display = 'none';
-            fetch('/api/watch/playlist/{{.ShareToken}}/identify', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({email: email})
-            }).then(function(r) {
-                if (r.ok) { window.location.reload(); }
-                else { return r.json().then(function(d) { errEl.textContent = d.error || 'Something went wrong'; errEl.style.display = 'block'; btn.disabled = false; }); }
-            }).catch(function() {
-                errEl.textContent = 'Something went wrong'; errEl.style.display = 'block'; btn.disabled = false;
-            });
-        });
-    </script>
+    <script nonce="{{.Nonce}}">` + emailGateScript("/api/watch/playlist/{{.ShareToken}}/identify") + `</script>
 </body>
 </html>`))
 
@@ -702,7 +684,7 @@ func (h *Handler) PlaylistEmbedPage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if requireEmail {
-		if _, ok := hasValidEmailGateCookie(r, h.hmacSecret, shareToken); !ok {
+		if _, ok := h.emailGateAccess(r, shareToken); !ok {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			if err := playlistEmbedEmailGateTemplate.Execute(w, playlistEmbedGateData{
 				Title:       title,

@@ -105,6 +105,16 @@ func AbandonStaleUploads(ctx context.Context, db database.DBTX) {
 	}
 }
 
+// PurgeViewerEmailCodes drops email-gate code rows once they no longer count
+// toward any limit: the code is spent or expired and the day is over.
+func PurgeViewerEmailCodes(ctx context.Context, db database.DBTX) {
+	if _, err := db.Exec(ctx,
+		`DELETE FROM viewer_email_codes WHERE window_started_at < now() - interval '24 hours' AND expires_at < now()`,
+	); err != nil {
+		slog.Error("cleanup: failed to purge viewer email codes", "error", err)
+	}
+}
+
 func StartCleanupLoop(ctx context.Context, db database.DBTX, storage ObjectStorage, interval time.Duration) {
 	go func() {
 		ticker := time.NewTicker(interval)
@@ -119,6 +129,7 @@ func StartCleanupLoop(ctx context.Context, db database.DBTX, storage ObjectStora
 				PurgeOrphanedFiles(ctx, db, storage)
 				DeleteRetiredObjects(ctx, db, storage)
 				RegenerateMissingThumbnails(ctx, db, storage)
+				PurgeViewerEmailCodes(ctx, db)
 			}
 		}
 	}()
