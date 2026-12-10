@@ -143,6 +143,9 @@ func New(cfg Config) *Server {
 		// Strict, so a failed AAAA lookup next to an empty A answer counts as a
 		// resolver error, not as a domain with no address.
 		s.videoHandler.SetMailResolver(&net.Resolver{StrictErrors: true})
+		if sender, ok := cfg.EmailSender.(video.ViewerCodeSender); ok {
+			s.videoHandler.SetViewerCodeSender(sender)
+		}
 		if cfg.CommentNotifier != nil {
 			s.videoHandler.SetCommentNotifier(cfg.CommentNotifier)
 		}
@@ -443,6 +446,8 @@ func (s *Server) routes() {
 			r.Post("/notifications/test-webhook", s.videoHandler.TestWebhook)
 			r.Post("/notifications/regenerate-webhook-secret", s.videoHandler.RegenerateWebhookSecret)
 			r.Get("/notifications/webhook-deliveries", s.videoHandler.ListWebhookDeliveries)
+			r.Get("/viewer-verification", s.videoHandler.GetViewerVerification)
+			r.Put("/viewer-verification", s.videoHandler.PutViewerVerification)
 			r.Get("/branding", s.videoHandler.GetBrandingSettings)
 			r.Put("/branding", s.videoHandler.PutBrandingSettings)
 			r.Post("/branding/preview", s.videoHandler.CreateBrandingPreview)
@@ -609,6 +614,7 @@ func (s *Server) routes() {
 		s.router.With(commentReadLimiter.Middleware).Get("/api/watch/{shareToken}/comments", s.videoHandler.ListWatchComments)
 		s.router.With(commentLimiter.Middleware, maxBodySize(64*1024)).Post("/api/watch/{shareToken}/comments", s.videoHandler.PostWatchComment)
 		s.router.With(watchAuthLimiter.Middleware, maxBodySize(64*1024)).Post("/api/watch/{shareToken}/identify", s.videoHandler.IdentifyViewer)
+		s.router.With(watchAuthLimiter.Middleware, maxBodySize(64*1024)).Post("/api/watch/{shareToken}/identify/confirm", s.videoHandler.ConfirmViewer)
 		s.router.With(watchLimiter.Middleware, maxBodySize(64*1024)).Post("/api/watch/{shareToken}/cta-click", s.videoHandler.RecordCTAClick)
 		s.router.With(watchLimiter.Middleware, maxBodySize(64*1024)).Post("/api/watch/{shareToken}/milestone", s.videoHandler.RecordMilestone)
 		s.router.With(watchLimiter.Middleware, maxBodySize(64*1024)).Post("/api/watch/{shareToken}/segments", s.videoHandler.RecordSegments)
@@ -628,6 +634,7 @@ func (s *Server) routes() {
 		s.router.Get("/embed/playlist/{shareToken}", s.videoHandler.PlaylistEmbedPage)
 		s.router.With(watchAuthLimiter.Middleware, maxBodySize(64*1024)).Post("/api/watch/playlist/{shareToken}/verify", s.videoHandler.VerifyPlaylistWatchPassword)
 		s.router.With(watchAuthLimiter.Middleware, maxBodySize(64*1024)).Post("/api/watch/playlist/{shareToken}/identify", s.videoHandler.IdentifyPlaylistViewer)
+		s.router.With(watchAuthLimiter.Middleware, maxBodySize(64*1024)).Post("/api/watch/playlist/{shareToken}/identify/confirm", s.videoHandler.ConfirmPlaylistViewer)
 
 		if s.billingHandlers != nil {
 			s.router.Post("/api/webhooks/creem", s.billingHandlers.Webhook)

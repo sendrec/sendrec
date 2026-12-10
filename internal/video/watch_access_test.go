@@ -97,6 +97,10 @@ func TestWatchAPI_EmailGateEnabled_ValidCookie_IsAllowed(t *testing.T) {
 	mock.ExpectQuery(`SELECT v.id, v.title, v.duration, v.file_key`).
 		WithArgs(shareToken).
 		WillReturnRows(watchAPIRow("video-001", nil, true, &expiresAt))
+	// A cookie issued without a code still counts while verification is off.
+	mock.ExpectQuery(`SELECT COALESCE\(`).
+		WithArgs(shareToken).
+		WillReturnRows(pgxmock.NewRows([]string{"required"}).AddRow(false))
 	mock.ExpectExec(`INSERT INTO video_views`).
 		WithArgs(pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg()).
 		WillReturnResult(pgxmock.NewResult("INSERT", 1))

@@ -24,7 +24,7 @@ var playlistWatchColumns = []string{
 }
 
 var playlistVideosColumns = []string{
-	"id", "title", "duration", "share_token", "content_type", "file_key", "thumbnail_key",
+	"id", "title", "duration", "share_token", "content_type", "file_key", "thumbnail_key", "needs_code",
 }
 
 func playlistWatchRequest(shareToken string) *http.Request {
@@ -83,8 +83,8 @@ func TestPlaylistWatchPage_Success(t *testing.T) {
 	mock.ExpectQuery(`SELECT v.id, v.title, v.duration, v.share_token, v.content_type, v.file_key`).
 		WithArgs("playlist-1").
 		WillReturnRows(pgxmock.NewRows(playlistVideosColumns).
-			AddRow("vid-1", "First Video", 120, "vtoken1abcde", "video/webm", "user-1", (*string)(nil)).
-			AddRow("vid-2", "Second Video", 300, "vtoken2abcde", "video/mp4", "user-1", &thumbKey),
+			AddRow("vid-1", "First Video", 120, "vtoken1abcde", "video/webm", "user-1", (*string)(nil), false).
+			AddRow("vid-2", "Second Video", 300, "vtoken2abcde", "video/mp4", "user-1", &thumbKey, false),
 		)
 
 	rec := servePlaylistWatchPage(handler, playlistWatchRequest(shareToken))
@@ -315,9 +315,9 @@ func TestIdentifyPlaylistViewer_Success(t *testing.T) {
 	handler := NewHandler(mock, &mockStorage{}, testBaseURL, 0, 0, 0, 0, testHMACSecret, false)
 	shareToken := "plidtoken123"
 
-	mock.ExpectQuery(`SELECT id FROM playlists WHERE share_token = \$1 AND is_shared = true`).
+	mock.ExpectQuery(`SELECT p.id, p.require_email, p.share_password,\s+COALESCE\(o.verify_viewer_emails, u.verify_viewer_emails\)`).
 		WithArgs(shareToken).
-		WillReturnRows(pgxmock.NewRows([]string{"id"}).AddRow("playlist-3"))
+		WillReturnRows(pgxmock.NewRows(gatePlaylistColumns).AddRow("playlist-3", true, (*string)(nil), false))
 
 	body := strings.NewReader(`{"email":"viewer@example.com"}`)
 	r := chi.NewRouter()
@@ -378,7 +378,7 @@ func TestPlaylistWatchPage_RendersWorkspaceBranding(t *testing.T) {
 	mock.ExpectQuery(`SELECT v.id, v.title, v.duration, v.share_token, v.content_type, v.file_key`).
 		WithArgs("playlist-1").
 		WillReturnRows(pgxmock.NewRows(playlistVideosColumns).
-			AddRow("vid-1", "First Video", 120, "vtoken1abcde", "video/webm", "user-1", (*string)(nil)))
+			AddRow("vid-1", "First Video", 120, "vtoken1abcde", "video/webm", "user-1", (*string)(nil), false))
 
 	rec := servePlaylistWatchPage(handler, playlistWatchRequest(shareToken))
 
@@ -435,7 +435,7 @@ func TestPlaylistWatchPage_UsesPersonalBrandingWithoutWorkspace(t *testing.T) {
 	mock.ExpectQuery(`SELECT v.id, v.title, v.duration, v.share_token, v.content_type, v.file_key`).
 		WithArgs("playlist-1").
 		WillReturnRows(pgxmock.NewRows(playlistVideosColumns).
-			AddRow("vid-1", "First Video", 120, "vtoken1abcde", "video/webm", "user-1", (*string)(nil)))
+			AddRow("vid-1", "First Video", 120, "vtoken1abcde", "video/webm", "user-1", (*string)(nil), false))
 
 	rec := servePlaylistWatchPage(handler, playlistWatchRequest(shareToken))
 
@@ -479,7 +479,7 @@ func TestPlaylistWatchPage_DefaultSurfaceWithoutBranding(t *testing.T) {
 	mock.ExpectQuery(`SELECT v.id, v.title, v.duration, v.share_token, v.content_type, v.file_key`).
 		WithArgs("playlist-1").
 		WillReturnRows(pgxmock.NewRows(playlistVideosColumns).
-			AddRow("vid-1", "First Video", 120, "vtoken1abcde", "video/webm", "user-1", (*string)(nil)))
+			AddRow("vid-1", "First Video", 120, "vtoken1abcde", "video/webm", "user-1", (*string)(nil), false))
 
 	rec := servePlaylistWatchPage(handler, playlistWatchRequest(shareToken))
 
@@ -525,7 +525,7 @@ func TestPlaylistWatchPage_CustomSurfaceOverridesDefault(t *testing.T) {
 	mock.ExpectQuery(`SELECT v.id, v.title, v.duration, v.share_token, v.content_type, v.file_key`).
 		WithArgs("playlist-1").
 		WillReturnRows(pgxmock.NewRows(playlistVideosColumns).
-			AddRow("vid-1", "First Video", 120, "vtoken1abcde", "video/webm", "user-1", (*string)(nil)))
+			AddRow("vid-1", "First Video", 120, "vtoken1abcde", "video/webm", "user-1", (*string)(nil), false))
 
 	rec := servePlaylistWatchPage(handler, playlistWatchRequest(shareToken))
 
@@ -699,7 +699,7 @@ func renderLightPlaylistWatchPage(t *testing.T, shareToken string) (pgxmock.PgxP
 	mock.ExpectQuery(`SELECT v.id, v.title, v.duration, v.share_token, v.content_type, v.file_key`).
 		WithArgs("playlist-1").
 		WillReturnRows(pgxmock.NewRows(playlistVideosColumns).
-			AddRow("vid-1", "First Video", 120, "vtoken1abcde", "video/webm", "user-1", (*string)(nil)))
+			AddRow("vid-1", "First Video", 120, "vtoken1abcde", "video/webm", "user-1", (*string)(nil), false))
 
 	rec := servePlaylistWatchPage(handler, playlistWatchRequest(shareToken))
 	if rec.Code != http.StatusOK {
@@ -753,9 +753,9 @@ func TestIdentifyPlaylistViewer_RejectsUndeliverableDomain(t *testing.T) {
 	handler := NewHandler(mock, &mockStorage{}, testBaseURL, 0, 0, 0, 0, testHMACSecret, false)
 	handler.SetMailResolver(unknownDomainResolver)
 
-	mock.ExpectQuery(`SELECT id FROM playlists WHERE share_token = \$1 AND is_shared = true`).
+	mock.ExpectQuery(`SELECT p.id, p.require_email, p.share_password,\s+COALESCE\(o.verify_viewer_emails, u.verify_viewer_emails\)`).
 		WithArgs("plidtoken123").
-		WillReturnRows(pgxmock.NewRows([]string{"id"}).AddRow("playlist-3"))
+		WillReturnRows(pgxmock.NewRows(gatePlaylistColumns).AddRow("playlist-3", true, (*string)(nil), false))
 
 	rec := postIdentify(handler.IdentifyPlaylistViewer, "/api/watch/playlist/{shareToken}/identify", "/api/watch/playlist/plidtoken123/identify", "viewer@gmail.con")
 

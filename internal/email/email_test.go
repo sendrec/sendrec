@@ -1468,3 +1468,64 @@ func TestSendInvoiceEmailChanged(t *testing.T) {
 		t.Errorf("expected the body to name the new address, got %q", parsed.Body)
 	}
 }
+
+func TestSendViewerCode(t *testing.T) {
+	var receivedRaw json.RawMessage
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if handleExistingSubscriber(t, w, r) {
+			return
+		}
+		receivedRaw, _ = io.ReadAll(r.Body)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	// LISTMONK_TEMPLATE_ID belongs to other mails; the code must not use it.
+	client := New(Config{BaseURL: srv.URL, Username: "user", Password: "pass", TemplateID: 42})
+	if err := client.SendViewerCode(context.Background(), "viewer@example.com", "042917"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	var parsed struct {
+		SubscriberEmail string `json:"subscriber_email"`
+		TemplateID      int    `json:"template_id"`
+		Body            string `json:"body"`
+	}
+	if err := json.Unmarshal(receivedRaw, &parsed); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if parsed.SubscriberEmail != "viewer@example.com" {
+		t.Errorf("expected the code to go to the viewer, got %q", parsed.SubscriberEmail)
+	}
+	if parsed.TemplateID != 0 {
+		t.Errorf("expected no Listmonk template, got %d", parsed.TemplateID)
+	}
+	if !strings.Contains(parsed.Body, "042917") {
+		t.Errorf("expected the body to carry the code, got %q", parsed.Body)
+	}
+}
+
+func TestSendViewerCode_NoBackend(t *testing.T) {
+	client := New(Config{})
+	if err := client.SendViewerCode(context.Background(), "viewer@example.com", "042917"); !errors.Is(err, ErrNoEmailBackend) {
+		t.Fatalf("expected ErrNoEmailBackend, got %v", err)
+	}
+}
+
+func TestSendViewerCode_BlockedByAllowlist(t *testing.T) {
+	called := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called = true
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	client := New(Config{BaseURL: srv.URL, Username: "user", Password: "pass", Allowlist: []string{"@sendrec.eu"}})
+	// A dropped code would leave the viewer waiting at the gate, so this must fail loudly.
+	if err := client.SendViewerCode(context.Background(), "viewer@example.com", "042917"); !errors.Is(err, ErrRecipientNotAllowed) {
+		t.Fatalf("expected ErrRecipientNotAllowed, got %v", err)
+	}
+	if called {
+		t.Error("expected no request to Listmonk for a blocked recipient")
+	}
+}

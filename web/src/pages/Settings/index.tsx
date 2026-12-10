@@ -10,6 +10,7 @@ import {
   LinkedIdentity,
   IdentitiesResponse,
   BillingData,
+  ViewerVerification,
 } from "./types";
 import { BillingSection } from "./BillingSection";
 import { ProfileSection } from "./ProfileSection";
@@ -18,6 +19,7 @@ import { NotificationSection } from "./NotificationSection";
 import { WebhookSection } from "./WebhookSection";
 import { IntegrationSection } from "./IntegrationSection";
 import { BrandingSection } from "./BrandingSection";
+import { ViewerVerificationSection } from "./ViewerVerificationSection";
 import { SettingsTabs } from "../../components/SettingsTabs";
 import { useOrganization } from "../../hooks/useOrganization";
 
@@ -51,6 +53,7 @@ interface LoadedState {
   identities: LinkedIdentity[];
   identityHasPassword: boolean;
   notificationsLoaded: boolean;
+  viewerVerification: ViewerVerification | null;
 }
 
 export function Settings() {
@@ -107,6 +110,7 @@ export function Settings() {
         identities: [],
         identityHasPassword: false,
         notificationsLoaded: true,
+        viewerVerification: null,
       };
 
       // Only the profile is essential. Every other request may fail on its
@@ -205,6 +209,10 @@ export function Settings() {
         }
       } catch { /* integrations/identities not available */ }
 
+      try {
+        state.viewerVerification = (await apiFetch<ViewerVerification>("/api/settings/viewer-verification")) ?? null;
+      } catch { /* the section stays hidden */ }
+
       setLoaded(state as LoadedState);
     }
     setLoaded(null);
@@ -286,6 +294,13 @@ export function Settings() {
         initialIdentities={loaded.identities}
         initialIdentityHasPassword={loaded.identityHasPassword}
       />
+
+      {loaded.viewerVerification && (
+        <ViewerVerificationSection
+          initial={loaded.viewerVerification}
+          canManage={!selectedOrg || selectedOrg.role === "owner" || selectedOrg.role === "admin"}
+        />
+      )}
 
       {loaded.brandingEnabled && (
         <BrandingSection

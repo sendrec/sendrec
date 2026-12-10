@@ -279,3 +279,21 @@ func TestAbandonStaleUploads_HandlesDBError(t *testing.T) {
 		t.Errorf("unmet expectations: %v", err)
 	}
 }
+
+func TestPurgeViewerEmailCodes_KeepsTheDailyWindow(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mock.Close()
+
+	// Rows inside the last day still count toward the per-link daily cap.
+	mock.ExpectExec(`DELETE FROM viewer_email_codes WHERE window_started_at < now\(\) - interval '24 hours' AND expires_at < now\(\)`).
+		WillReturnResult(pgxmock.NewResult("DELETE", 3))
+
+	PurgeViewerEmailCodes(context.Background(), mock)
+
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Errorf("unmet expectations: %v", err)
+	}
+}

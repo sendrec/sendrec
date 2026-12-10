@@ -69,6 +69,7 @@ type Handler struct {
 	geoResolver             GeoResolver
 	subscriptionCanceler    SubscriptionCanceler
 	mailResolver            validate.MailResolver
+	viewerCodeSender        ViewerCodeSender
 }
 
 func NewHandler(db database.DBTX, s ObjectStorage, baseURL string, maxUploadBytes int64, maxVideosPerMonth int, maxVideoDurationSeconds int, maxPlaylists int, hmacSecret string, secureCookies bool) *Handler {
