@@ -419,7 +419,7 @@ var playlistEmbedTemplate = template.Must(template.New("playlist-embed").Funcs(t
         </aside>
         <main class="playlist-player">
             <div class="player-container" id="player-container">
-                <video id="player" playsinline{{if .Videos}} src="{{(index .Videos 0).VideoURL}}"{{end}}></video>
+                <video id="player" playsinline{{if .Videos}}{{with index .Videos 0}}{{if not .Locked}} src="{{.VideoURL}}"{{end}}{{end}}{{end}}></video>
 ` + playerControlsHTML + `
                 <div class="next-overlay hidden" id="next-overlay">
                     <div class="next-label">Up next</div>
