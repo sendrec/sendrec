@@ -53,6 +53,12 @@ var guessViewerCodeSQL = fmt.Sprintf(`UPDATE viewer_email_codes SET attempts = a
  WHERE share_token = $1 AND email = $2 AND expires_at > now() AND attempts < %d
  RETURNING code_hash, attempts`, maxCodeAttempts)
 
+// A used code gets an expiry no clock can be before: now() is fixed when a
+// transaction starts, so a parallel confirm that began earlier would still
+// see a code expired "now" as live.
+const useViewerCodeSQL = `UPDATE viewer_email_codes SET expires_at = '-infinity'
+ WHERE share_token = $1 AND email = $2 AND code_hash = $3 AND expires_at > now()`
+
 // shareVerificationSQL resolves the workspace setting for a video or playlist
 // link: the organization's when it has one, otherwise the owner's.
 const shareVerificationSQL = `SELECT COALESCE(
@@ -264,11 +270,7 @@ func (h *Handler) consumeViewerCode(w http.ResponseWriter, r *http.Request, shar
 	}
 
 	// Only one request can use a code, even if two arrive together.
-	tag, err := h.db.Exec(ctx,
-		`UPDATE viewer_email_codes SET expires_at = now()
-		 WHERE share_token = $1 AND email = $2 AND code_hash = $3 AND expires_at > now()`,
-		shareToken, key, hash,
-	)
+	tag, err := h.db.Exec(ctx, useViewerCodeSQL, shareToken, key, hash)
 	if err != nil {
 		httputil.WriteError(w, http.StatusInternalServerError, "couldn't check the code, try again")
 		return false
