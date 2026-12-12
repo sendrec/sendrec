@@ -1,6 +1,6 @@
 module github.com/sendrec/sendrec
 
-go 1.26.11
+go 1.26.12
 
 require (
 	github.com/aws/aws-sdk-go-v2 v1.48.2
