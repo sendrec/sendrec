@@ -534,6 +534,7 @@ Bodies are `html/template` (dynamic values are escaped for HTML). Subjects are `
 | `org-invite` | Workspace invitation | `{{.OrgName}}`, `{{.InviterName}}`, `{{.AcceptLink}}` |
 | `retention-warning` | Retention warning | `{{.ExpiryDate}}`, `{{.Videos}}` (each: `.Title`, `.WatchURL`) |
 | `invoice-email-changed` | Notice to the old invoice address after it changes (always uses this body, never a Listmonk template) | `{{.NewEmail}}` |
+| `viewer-code` | One-time code for a verified email gate (always uses this body, never a Listmonk template) | `{{.Code}}` |
 
 Helm: set `env.emailTemplateDir` and mount the files with `deployment.extraVolumes` / `extraVolumeMounts`.
 

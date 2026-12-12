@@ -530,7 +530,7 @@ func TestPlaylistPlaysTheStoredFileKey(t *testing.T) {
 	}
 
 	h := NewHandler(pool, newMemStorage(nil), testBaseURL, 0, 0, 0, 0, testHMACSecret, false)
-	items, err := h.loadPlaylistVideos(ctx, playlistID)
+	items, err := h.loadPlaylistVideos(httptest.NewRequest(http.MethodGet, "/watch/playlist/x", nil), playlistID)
 	if err != nil {
 		t.Fatal(err)
 	}

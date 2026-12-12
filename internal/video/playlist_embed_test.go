@@ -54,7 +54,7 @@ func TestPlaylistEmbedPage_RendersWorkspaceAccent(t *testing.T) {
 	mock.ExpectQuery(`SELECT v.id, v.title, v.duration, v.share_token, v.content_type, v.file_key`).
 		WithArgs("playlist-1").
 		WillReturnRows(pgxmock.NewRows(playlistVideosColumns).
-			AddRow("vid-1", "First Video", 120, "vtoken1abcde", "video/webm", "user-1", (*string)(nil)))
+			AddRow("vid-1", "First Video", 120, "vtoken1abcde", "video/webm", "user-1", (*string)(nil), false))
 
 	req := httptest.NewRequest(http.MethodGet, "/embed/playlist/"+shareToken, nil)
 	req = req.WithContext(httputil.ContextWithNonce(req.Context(), "test-nonce"))
@@ -142,7 +142,7 @@ func TestPlaylistEmbedPage_DefaultAccentWithoutBranding(t *testing.T) {
 	mock.ExpectQuery(`SELECT v.id, v.title, v.duration, v.share_token, v.content_type, v.file_key`).
 		WithArgs("playlist-1").
 		WillReturnRows(pgxmock.NewRows(playlistVideosColumns).
-			AddRow("vid-1", "First Video", 120, "vtoken1abcde", "video/webm", "user-1", (*string)(nil)))
+			AddRow("vid-1", "First Video", 120, "vtoken1abcde", "video/webm", "user-1", (*string)(nil), false))
 
 	req := httptest.NewRequest(http.MethodGet, "/embed/playlist/"+shareToken, nil)
 	req = req.WithContext(httputil.ContextWithNonce(req.Context(), "test-nonce"))

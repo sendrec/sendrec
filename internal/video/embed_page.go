@@ -487,7 +487,7 @@ var embedEmailGatePageTemplate = template.Must(template.New("embed-emailgate").P
         h1 { font-size: 1.25rem; margin-bottom: 0.5rem; }
         p { color: #94a3b8; margin-bottom: 1rem; font-size: 0.875rem; }
         .error { color: #ef4444; font-size: 0.8rem; margin-bottom: 0.75rem; display: none; }
-        input[type="email"] {
+        input.gate-input {
             width: 100%;
             padding: 0.625rem 0.75rem;
             border-radius: 6px;
@@ -499,7 +499,8 @@ var embedEmailGatePageTemplate = template.Must(template.New("embed-emailgate").P
             outline: none;
         }
         :root { --player-accent: {{.AccentColor}}; }
-        input[type="email"]:focus { border-color: var(--player-accent); }
+        input.gate-input:focus { border-color: var(--player-accent); }
+        .gate-resend { background: none; color: #94a3b8; padding: 0.5rem; margin-top: 0.5rem; font-weight: 400; font-size: 0.875rem; text-decoration: underline; }
         button {
             width: 100%;
             background: var(--player-accent);
@@ -517,34 +518,15 @@ var embedEmailGatePageTemplate = template.Must(template.New("embed-emailgate").P
 </head>
 <body>
     <div class="container">
-        <h1>Enter your email to watch this video</h1>
+        <h1 id="gate-prompt">Enter your email to watch this video</h1>
         <p>{{.Title}}</p>
         <p class="error" id="error-msg"></p>
         <form id="email-gate-form">
-            <input type="email" id="email-input" placeholder="you@example.com" required maxlength="254" autofocus>
+            <input class="gate-input" type="email" id="email-input" placeholder="you@example.com" required maxlength="254" autofocus>
             <button type="submit" id="submit-btn">Watch Video</button>
-        </form>
+        </form>` + emailGateCodeForm + `
     </div>
-    <script nonce="{{.Nonce}}">
-        document.getElementById('email-gate-form').addEventListener('submit', function(e) {
-            e.preventDefault();
-            var btn = document.getElementById('submit-btn');
-            var errEl = document.getElementById('error-msg');
-            var email = document.getElementById('email-input').value;
-            btn.disabled = true;
-            errEl.style.display = 'none';
-            fetch('/api/watch/{{.ShareToken}}/identify', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({email: email})
-            }).then(function(r) {
-                if (r.ok) { window.location.reload(); }
-                else { return r.json().then(function(d) { errEl.textContent = d.error || 'Something went wrong'; errEl.style.display = 'block'; btn.disabled = false; }); }
-            }).catch(function() {
-                errEl.textContent = 'Something went wrong'; errEl.style.display = 'block'; btn.disabled = false;
-            });
-        });
-    </script>
+    <script nonce="{{.Nonce}}">` + emailGateScript("/api/watch/{{.ShareToken}}/identify") + `</script>
 </body>
 </html>`))
 
@@ -662,7 +644,7 @@ func (h *Handler) EmbedPage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if emailGateEnabled {
-		if _, ok := hasValidEmailGateCookie(r, h.hmacSecret, shareToken); !ok {
+		if _, ok := h.emailGateAccess(r, shareToken); !ok {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			if err := embedEmailGatePageTemplate.Execute(w, embedEmailGatePageData{
 				Title:       title,

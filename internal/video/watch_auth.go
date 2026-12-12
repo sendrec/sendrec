@@ -93,7 +93,7 @@ func (h *Handler) enforceWatchAccess(w http.ResponseWriter, r *http.Request, sha
 	}
 
 	if emailGateEnabled {
-		if _, ok := hasValidEmailGateCookie(r, h.hmacSecret, shareToken); !ok {
+		if _, ok := h.emailGateAccess(r, shareToken); !ok {
 			httputil.WriteError(w, http.StatusForbidden, "email required")
 			return false
 		}
@@ -188,14 +188,6 @@ func setEmailGateCookie(w http.ResponseWriter, shareToken, value string, secure 
 	})
 }
 
-func hasValidEmailGateCookie(r *http.Request, hmacSecret, shareToken string) (string, bool) {
-	cookie, err := r.Cookie(emailGateCookieName(shareToken))
-	if err != nil {
-		return "", false
-	}
-	return verifyEmailGateCookie(hmacSecret, shareToken, cookie.Value)
-}
-
 // emailDomainAccepted runs after the share token resolves, so lookups can only
 // be triggered through a real share link.
 func (h *Handler) emailDomainAccepted(w http.ResponseWriter, r *http.Request, email string) bool {
@@ -228,13 +220,19 @@ func (h *Handler) IdentifyViewer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var videoID string
-	err := h.db.QueryRow(r.Context(),
-		`SELECT v.id FROM videos v WHERE v.share_token = $1 AND v.status IN ('ready', 'processing')`,
-		shareToken,
-	).Scan(&videoID)
+	v, err := h.lookupGateVideo(r.Context(), shareToken)
 	if err != nil {
 		httputil.WriteError(w, http.StatusNotFound, "video not found")
+		return
+	}
+	videoID := v.id
+
+	if v.verify {
+		if !h.codeGateOpen(r, shareToken, v) {
+			httputil.WriteError(w, http.StatusNotFound, "video not found")
+			return
+		}
+		h.issueViewerCode(w, r, shareToken, req.Email)
 		return
 	}
 

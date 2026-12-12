@@ -1969,7 +1969,7 @@ var emailGatePageTemplate = template.Must(template.New("emailgate").Parse(`<!DOC
         .error { color: #ef4444; font-size: 0.875rem; margin-bottom: 1rem; display: none; }
         .gate-note { font-size: 0.75rem; margin: 1rem 0 0; }
         .gate-note a { color: #94a3b8; }
-        input[type="email"] {
+        input.gate-input {
             width: 100%;
             padding: 0.75rem 1rem;
             border-radius: 8px;
@@ -1981,8 +1981,9 @@ var emailGatePageTemplate = template.Must(template.New("emailgate").Parse(`<!DOC
             outline: none;
             font-family: inherit;
         }
-        input[type="email"]:focus { border-color: #00b67a; }
-        input[type="email"]::placeholder { color: #94a3b8; }
+        input.gate-input:focus { border-color: #00b67a; }
+        .gate-resend { background: none; color: #94a3b8; padding: 0.5rem; margin-top: 0.5rem; font-weight: 400; font-size: 0.875rem; text-decoration: underline; }
+        input.gate-input::placeholder { color: #94a3b8; }
         button {
             width: 100%;
             background: #00b67a;
@@ -2006,34 +2007,15 @@ var emailGatePageTemplate = template.Must(template.New("emailgate").Parse(`<!DOC
             <svg viewBox="0 0 24 24"><path d="M20 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 4l-8 5-8-5V6l8 5 8-5v2z"/></svg>
         </div>
         <h1>{{.Title}}</h1>
-        <p>Enter your email to watch this video.</p>
+        <p id="gate-prompt">Enter your email to watch this video.</p>
         <p class="error" id="error-msg"></p>
         <form id="email-gate-form">
-            <input type="email" id="email-input" placeholder="you@example.com" required maxlength="254" autofocus>
+            <input class="gate-input" type="email" id="email-input" placeholder="you@example.com" required maxlength="254" autofocus>
             <button type="submit" id="submit-btn">Watch Video</button>
-        </form>
+        </form>` + emailGateCodeForm + `
         <p class="gate-note">Only the sender sees your email, next to your view. No account needed. <a href="https://sendrec.eu/privacy" target="_blank" rel="noopener">Privacy</a></p>
     </div>
-    <script nonce="{{.Nonce}}">
-        document.getElementById('email-gate-form').addEventListener('submit', function(e) {
-            e.preventDefault();
-            var btn = document.getElementById('submit-btn');
-            var errEl = document.getElementById('error-msg');
-            var email = document.getElementById('email-input').value;
-            btn.disabled = true;
-            errEl.style.display = 'none';
-            fetch('/api/watch/{{.ShareToken}}/identify', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({email: email})
-            }).then(function(r) {
-                if (r.ok) { window.location.reload(); }
-                else { return r.json().then(function(d) { errEl.textContent = d.error || 'Something went wrong'; errEl.style.display = 'block'; btn.disabled = false; }); }
-            }).catch(function() {
-                errEl.textContent = 'Something went wrong'; errEl.style.display = 'block'; btn.disabled = false;
-            });
-        });
-    </script>
+    <script nonce="{{.Nonce}}">` + emailGateScript("/api/watch/{{.ShareToken}}/identify") + `</script>
 </body>
 </html>`))
 
@@ -2176,7 +2158,7 @@ func (h *Handler) WatchPage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if emailGateEnabled {
-		if _, ok := hasValidEmailGateCookie(r, h.hmacSecret, shareToken); !ok {
+		if _, ok := h.emailGateAccess(r, shareToken); !ok {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			if err := emailGatePageTemplate.Execute(w, emailGatePageData{
 				Title:      title,
