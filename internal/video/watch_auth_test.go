@@ -479,7 +479,11 @@ func TestEmailGateCookie(t *testing.T) {
 		for _, c := range rec.Result().Cookies() {
 			req.AddCookie(c)
 		}
-		got, ok := hasValidEmailGateCookie(req, hmacSecret, shareToken)
+		cookie, err := req.Cookie(emailGateCookieName(shareToken))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, ok := verifyEmailGateCookie(hmacSecret, shareToken, cookie.Value)
 		if !ok || got != email {
 			t.Fatalf("expected %q to verify, got %q ok=%v", email, got, ok)
 		}
@@ -502,9 +506,7 @@ func TestIdentifyViewer(t *testing.T) {
 
 	handler := NewHandler(mock, &mockStorage{}, testBaseURL, 0, 0, 0, 0, testHMACSecret, false)
 
-	mock.ExpectQuery(`SELECT v.id FROM videos`).
-		WithArgs("validtoken1").
-		WillReturnRows(pgxmock.NewRows([]string{"id"}).AddRow("vid-1"))
+	expectGateVideo(mock, true, false)
 
 	mock.ExpectExec(`INSERT INTO video_viewers`).
 		WithArgs("vid-1", "alice@example.com", pgxmock.AnyArg()).
@@ -703,9 +705,7 @@ func TestIdentifyViewer_RejectsUndeliverableDomain(t *testing.T) {
 	handler := NewHandler(mock, &mockStorage{}, testBaseURL, 0, 0, 0, 0, testHMACSecret, false)
 	handler.SetMailResolver(unknownDomainResolver)
 
-	mock.ExpectQuery(`SELECT v.id FROM videos`).
-		WithArgs("validtoken1").
-		WillReturnRows(pgxmock.NewRows([]string{"id"}).AddRow("vid-1"))
+	expectGateVideo(mock, true, false)
 
 	rec := postIdentify(handler.IdentifyViewer, "/api/watch/{shareToken}/identify", "/api/watch/validtoken1/identify", "alice@gmail.con")
 
@@ -727,7 +727,7 @@ func TestIdentifyViewer_UnknownTokenSkipsDNS(t *testing.T) {
 	resolver.lookups = &lookups
 	handler.SetMailResolver(resolver)
 
-	mock.ExpectQuery(`SELECT v.id FROM videos`).
+	mock.ExpectQuery(`SELECT v.id, v.email_gate_enabled`).
 		WithArgs("missingtoken").
 		WillReturnError(pgx.ErrNoRows)
 

@@ -62,6 +62,20 @@ const playerCSS = `
             pointer-events: none;
         }
         .player-error.visible { display: block; }
+        .player-locked {
+            position: absolute;
+            inset: 0;
+            display: none;
+            align-items: center;
+            justify-content: center;
+            background: #0f172a;
+            color: #e2e8f0;
+            font-size: 15px;
+            font-weight: 600;
+            text-decoration: underline;
+            z-index: 6;
+        }
+        .player-locked.visible { display: flex; }
         .player-error-icon { font-size: 36px; margin-bottom: 8px; }
         .seek-time-tooltip {
             position: absolute;
@@ -921,6 +935,20 @@ const playlistJS = `
             shortcutsTable.appendChild(prevRow);
         }
 
+        // A locked video needs a code from its own email gate, so the player
+        // links to its watch page instead of loading media it doesn't have.
+        var lockedLink = document.createElement('a');
+        lockedLink.className = 'player-locked';
+        lockedLink.target = '_blank';
+        lockedLink.rel = 'noopener';
+        lockedLink.textContent = 'Verify your email to watch';
+        container.appendChild(lockedLink);
+        function showLocked(v) {
+            lockedLink.classList.toggle('visible', !!(v && v.locked));
+            if (v && v.locked) lockedLink.href = '/watch/' + v.shareToken;
+        }
+        showLocked(videos[0]);
+
         // --- Switch video ---
         function switchVideo(index) {
             if (index < 0 || index >= videos.length) return;
@@ -936,10 +964,16 @@ const playlistJS = `
             errorOverlay.classList.remove('visible');
             spinner.classList.remove('visible');
 
-            player.src = v.videoUrl;
-            player.load();
-            bindCaptions();
-            player.play().catch(function() {});
+            showLocked(v);
+            if (v.locked) {
+                player.removeAttribute('src');
+                player.load();
+            } else {
+                player.src = v.videoUrl;
+                player.load();
+                bindCaptions();
+                player.play().catch(function() {});
+            }
             listItems.forEach(function(li) {
                 li.classList.toggle('active', parseInt(li.getAttribute('data-index'), 10) === index);
             });

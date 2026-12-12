@@ -2135,6 +2135,94 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
 
+  /api/settings/viewer-verification:
+    get:
+      tags: [Settings]
+      summary: Get viewer email verification
+      description: >-
+        Whether email-gated videos and playlists in this workspace make viewers confirm their address
+        with a one-time emailed code. The workspace is the organization named by X-Organization-Id,
+        otherwise the personal account. `unavailable` says why it can't be turned on: `plan` (hosted
+        Free plan) or `email` (the server can't send mail).
+      operationId: getViewerVerification
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: X-Organization-Id
+          in: header
+          required: false
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Current setting
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [enabled, available]
+                properties:
+                  enabled:
+                    type: boolean
+                  available:
+                    type: boolean
+                  unavailable:
+                    type: string
+                    enum: [plan, email]
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+    put:
+      tags: [Settings]
+      summary: Turn viewer email verification on or off
+      description: >-
+        Applies to every email-gated video and playlist in the workspace, existing and future. Changing an
+        organization's setting needs the owner or admin role. Turning it off always works.
+      operationId: setViewerVerification
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: X-Organization-Id
+          in: header
+          required: false
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled]
+              properties:
+                enabled:
+                  type: boolean
+      responses:
+        "204":
+          description: Setting saved
+        "400":
+          description: Invalid request body
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Not an owner or admin, or the hosted workspace is on the Free plan
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: The server has no email delivery configured
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
   /api/settings/branding:
     get:
       tags: [Settings]
@@ -3044,6 +3132,11 @@ paths:
         The email must be a plain address on a dotted domain, and that domain must
         accept mail (an MX record other than a null MX, or an address record).
         DNS failures don't block the viewer.
+
+        When the video's workspace verifies viewer emails, this stores nothing and sets no
+        cookie. It emails a 6-digit code instead and answers 202; the viewer gets in through
+        `/identify/confirm`. Each address gets at most 3 codes an hour per link, and each link
+        mails at most 100 different addresses a day. This mode needs `Content-Type: application/json`.
       operationId: identifyViewer
       parameters:
         - name: shareToken
@@ -3065,6 +3158,8 @@ paths:
       responses:
         "200":
           description: Viewer identified, email gate cookie set
+        "202":
+          description: Verification required; a code was emailed to the address
         "400":
           description: Invalid email
           content:
@@ -3073,6 +3168,75 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
         "404":
           description: Video not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "415":
+          description: Verification mode needs a JSON body
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          description: Too many codes for this address or link
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: The code could not be sent
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/watch/{shareToken}/identify/confirm:
+    post:
+      tags: [Watch]
+      summary: Confirm a viewer's emailed code
+      description: |
+        Public endpoint. Checks the 6-digit code `/identify` emailed. A right code records the
+        viewer and sets a signed gate cookie for 7 days. A code works once, expires after
+        10 minutes, and allows 5 tries.
+      operationId: confirmViewer
+      parameters:
+        - name: shareToken
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, code]
+              properties:
+                email:
+                  type: string
+                  maxLength: 254
+                code:
+                  type: string
+                  pattern: "^[0-9]{6}$"
+      responses:
+        "200":
+          description: Code accepted, email gate cookie set
+        "400":
+          description: Wrong, expired or used code, or an invalid email
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Video not found or not email-gated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "415":
+          description: Needs a JSON body
           content:
             application/json:
               schema:
@@ -4843,8 +5007,14 @@ paths:
       summary: Identify playlist viewer by email
       description: |
         Public endpoint. Sets a signed cookie holding the viewer's email for 7 days so
-        the playlist's email gate opens. The email isn't stored server-side. It is
+        the playlist's email gate opens. The email isn't stored as a viewer. It is
         validated the same way as the video identify endpoint. Rate limited.
+
+        When the playlist's workspace verifies viewer emails, this emails a 6-digit code
+        and answers 202 instead, with the same limits as the video endpoint. The address
+        and a hash of the code are kept for up to a day to enforce those limits.
+        Videos in the playlist whose own email gate needs a code are listed as `locked`,
+        without media, until the viewer verifies on that video's page.
       operationId: identifyPlaylistViewer
       parameters:
         - name: shareToken
@@ -4866,6 +5036,8 @@ paths:
       responses:
         "200":
           description: Viewer identified
+        "202":
+          description: Verification required; a code was emailed to the address
         "400":
           description: Invalid email
           content:
@@ -4874,6 +5046,63 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
         "404":
           description: Playlist not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          description: Too many codes for this address or link
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: The code could not be sent
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/watch/playlist/{shareToken}/identify/confirm:
+    post:
+      tags: [Watch]
+      summary: Confirm a playlist viewer's emailed code
+      description: |
+        Public endpoint. Checks the 6-digit code the playlist identify endpoint emailed and
+        sets a signed gate cookie for 7 days. A code works once, expires after 10 minutes,
+        and allows 5 tries.
+      operationId: confirmPlaylistViewer
+      parameters:
+        - name: shareToken
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, code]
+              properties:
+                email:
+                  type: string
+                  maxLength: 254
+                code:
+                  type: string
+                  pattern: "^[0-9]{6}$"
+      responses:
+        "200":
+          description: Code accepted, email gate cookie set
+        "400":
+          description: Wrong, expired or used code, or an invalid email
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Playlist not found or not email-gated
           content:
             application/json:
               schema:

@@ -775,6 +775,9 @@ type RetentionVideoSummary struct {
 // sent because no delivery backend is configured.
 var ErrNoEmailBackend = errors.New("no email backend configured")
 
+// ErrRecipientNotAllowed reports a recipient outside EMAIL_ALLOWLIST.
+var ErrRecipientNotAllowed = errors.New("recipient not in email allowlist")
+
 // SendInvoiceEmailChanged tells the previous invoice address that receipts,
 // invoices and billing-portal access moved, so a hijacked or mistaken change
 // doesn't go unnoticed.
@@ -837,4 +840,36 @@ func (c *Client) SendRetentionWarning(ctx context.Context, toEmail string, video
 	}
 
 	return c.sendTx(ctx, tx)
+}
+
+// SendViewerCode emails the one-time code an email gate asks for. Unlike the
+// notification senders it fails instead of dropping the message, because the
+// viewer is waiting at the gate for it.
+func (c *Client) SendViewerCode(ctx context.Context, toEmail, code string) error {
+	if !c.HasBackend() {
+		return ErrNoEmailBackend
+	}
+	if !c.isAllowed(toEmail) {
+		return ErrRecipientNotAllowed
+	}
+	// Listmonk's /api/tx only sends to existing subscribers. The viewer joins no
+	// list, so this never subscribes them to anything.
+	if c.config.BaseURL != "" {
+		c.ensureSubscriber(ctx, toEmail, "")
+	}
+
+	subject, body, err := c.render(MailKindViewerCode, ViewerCodeData{Code: code})
+	if err != nil {
+		return err
+	}
+
+	// No Listmonk template: LISTMONK_TEMPLATE_ID is shaped for other mails, and
+	// a template would replace this body.
+	return c.sendTx(ctx, txRequest{
+		SubscriberEmail: toEmail,
+		Data:            map[string]any{"code": code},
+		ContentType:     "html",
+		subject:         subject,
+		Body:            body,
+	})
 }
