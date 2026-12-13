@@ -26,21 +26,17 @@ function parseHeaders(text: string): Record<string, string> {
 }
 
 interface WebhookSectionProps {
-  initialNotificationMode: string;
   initialWebhookUrl: string;
   initialSavedWebhookUrl: string;
   initialWebhookSecret: string;
   initialWebhookHeaders: Record<string, string>;
-  initialSavedSlackUrl: string;
 }
 
 export function WebhookSection({
-  initialNotificationMode,
   initialWebhookUrl,
   initialSavedWebhookUrl,
   initialWebhookSecret,
   initialWebhookHeaders,
-  initialSavedSlackUrl,
 }: WebhookSectionProps) {
   const [webhookUrl, setWebhookUrl] = useState(initialWebhookUrl);
   const [savedWebhookUrl, setSavedWebhookUrl] = useState(initialSavedWebhookUrl);
@@ -72,9 +68,7 @@ export function WebhookSection({
       await apiFetch("/api/settings/notifications", {
         method: "PUT",
         body: JSON.stringify({
-          notificationMode: initialNotificationMode,
-          slackWebhookUrl: initialSavedSlackUrl || undefined,
-          webhookUrl: webhookUrl || undefined,
+          webhookUrl,
           webhookHeaders: parseHeaders(headersText),
         }),
       });
