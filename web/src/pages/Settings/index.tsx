@@ -280,12 +280,10 @@ export function Settings() {
           />
 
           <WebhookSection
-            initialNotificationMode={loaded.notificationMode}
             initialWebhookUrl={loaded.webhookUrl}
             initialSavedWebhookUrl={loaded.savedWebhookUrl}
             initialWebhookSecret={loaded.webhookSecret}
             initialWebhookHeaders={loaded.webhookHeaders}
-            initialSavedSlackUrl={loaded.savedSlackUrl}
           />
         </>
       ) : (

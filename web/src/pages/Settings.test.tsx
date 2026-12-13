@@ -1248,6 +1248,9 @@ describe("Settings", () => {
       );
       const payload = JSON.parse((saveCall![1] as { body: string }).body);
       expect(payload.webhookHeaders).toEqual({ Authorization: "Bearer new", "X-Api-Key": "k1" });
+      // Mode and Slack are saved by their own form; resending them here would revert later edits.
+      expect(payload).not.toHaveProperty("notificationMode");
+      expect(payload).not.toHaveProperty("slackWebhookUrl");
     });
 
     it("rejects a custom header line without a colon", async () => {

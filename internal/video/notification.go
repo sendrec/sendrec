@@ -143,11 +143,14 @@ func (h *Handler) PutNotificationPreferences(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	if !validNotificationModes[req.NotificationMode] {
+	if req.NotificationMode != "" && !validNotificationModes[req.NotificationMode] {
 		httputil.WriteError(w, http.StatusBadRequest, "invalid notification mode")
 		return
 	}
 
+	// An empty mode or a nil URL keeps the saved value and an empty URL clears
+	// it: Settings saves the mode, Slack and webhook from separate forms, each
+	// sending only its own fields.
 	var slackWebhookUrl *string
 	if req.SlackWebhookUrl != nil {
 		trimmed := strings.TrimSpace(*req.SlackWebhookUrl)
@@ -160,8 +163,8 @@ func (h *Handler) PutNotificationPreferences(w http.ResponseWriter, r *http.Requ
 				httputil.WriteError(w, http.StatusBadRequest, msg)
 				return
 			}
-			slackWebhookUrl = &trimmed
 		}
+		slackWebhookUrl = &trimmed
 	}
 
 	var webhookUrl *string
@@ -177,7 +180,6 @@ func (h *Handler) PutNotificationPreferences(w http.ResponseWriter, r *http.Requ
 				httputil.WriteError(w, http.StatusBadRequest, msg)
 				return
 			}
-			webhookUrl = &trimmed
 			secret, err := generateWebhookSecret()
 			if err != nil {
 				httputil.WriteError(w, http.StatusInternalServerError, "failed to generate webhook secret")
@@ -185,6 +187,7 @@ func (h *Handler) PutNotificationPreferences(w http.ResponseWriter, r *http.Requ
 			}
 			webhookSecret = secret
 		}
+		webhookUrl = &trimmed
 	}
 
 	if req.WebhookHeaders != nil {
@@ -196,8 +199,10 @@ func (h *Handler) PutNotificationPreferences(w http.ResponseWriter, r *http.Requ
 
 	if _, err := h.db.Exec(r.Context(),
 		`INSERT INTO notification_preferences (user_id, view_notification, slack_webhook_url, webhook_url, webhook_secret, webhook_headers)
-		 VALUES ($1, $2, $3, $4, COALESCE(NULLIF($5, ''), NULL), COALESCE($6::jsonb, '{}'))
-		 ON CONFLICT (user_id) DO UPDATE SET view_notification = $2, slack_webhook_url = $3, webhook_url = $4,
+		 VALUES ($1, COALESCE(NULLIF($2, ''), 'off'), NULLIF($3, ''), NULLIF($4, ''), COALESCE(NULLIF($5, ''), NULL), COALESCE($6::jsonb, '{}'))
+		 ON CONFLICT (user_id) DO UPDATE SET view_notification = COALESCE(NULLIF($2, ''), notification_preferences.view_notification),
+		 slack_webhook_url = CASE WHEN $3::text IS NULL THEN notification_preferences.slack_webhook_url ELSE NULLIF($3, '') END,
+		 webhook_url = CASE WHEN $4::text IS NULL THEN notification_preferences.webhook_url ELSE NULLIF($4, '') END,
 		 webhook_secret = COALESCE(notification_preferences.webhook_secret, NULLIF($5, '')),
 		 webhook_headers = COALESCE($6::jsonb, notification_preferences.webhook_headers), updated_at = now()`,
 		userID, req.NotificationMode, slackWebhookUrl, webhookUrl, webhookSecret, req.WebhookHeaders,

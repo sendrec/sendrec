@@ -254,8 +254,9 @@ func TestPutNotificationPreferences_ClearsSlackWebhookUrl(t *testing.T) {
 
 	handler := NewHandler(mock, &mockStorage{}, testBaseURL, 0, 0, 0, 0, testJWTSecret, false)
 
+	cleared := ""
 	mock.ExpectExec(`INSERT INTO notification_preferences`).
-		WithArgs(testUserID, "off", (*string)(nil), (*string)(nil), "", (*map[string]string)(nil)).
+		WithArgs(testUserID, "off", &cleared, (*string)(nil), "", (*map[string]string)(nil)).
 		WillReturnResult(pgxmock.NewResult("INSERT", 1))
 
 	body := []byte(`{"notificationMode":"off","slackWebhookUrl":""}`)
@@ -888,8 +889,9 @@ func TestPutNotificationPreferences_ClearsWebhookWithEmpty(t *testing.T) {
 
 	handler := NewHandler(mock, &mockStorage{}, testBaseURL, 0, 0, 0, 0, testJWTSecret, false)
 
+	cleared := ""
 	mock.ExpectExec(`INSERT INTO notification_preferences`).
-		WithArgs(testUserID, "off", (*string)(nil), (*string)(nil), "", (*map[string]string)(nil)).
+		WithArgs(testUserID, "off", (*string)(nil), &cleared, "", (*map[string]string)(nil)).
 		WillReturnResult(pgxmock.NewResult("INSERT", 1))
 
 	body := []byte(`{"notificationMode":"off","webhookUrl":""}`)
