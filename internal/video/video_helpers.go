@@ -25,11 +25,11 @@ func dispatchWebhookEvent(client *webhook.Client, userID string, event webhook.E
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		webhookURL, secret, err := client.LookupConfigByUserID(ctx, userID)
+		cfg, err := client.LookupConfigByUserID(ctx, userID)
 		if err != nil {
 			return
 		}
-		if err := client.Dispatch(ctx, userID, webhookURL, secret, event); err != nil {
+		if err := client.Dispatch(ctx, userID, cfg, event); err != nil {
 			slog.Error("webhook: dispatch failed", "user_id", userID, "event", event.Name, "error", err)
 		}
 	}()

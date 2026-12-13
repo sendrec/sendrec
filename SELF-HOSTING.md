@@ -431,6 +431,7 @@ Receive real-time event notifications via HTTP POST to any URL. Events include v
 
 1. In SendRec **Settings > Webhooks**, enter your endpoint URL and click Save
 2. A signing secret is auto-generated — copy it to verify signatures on your end
+   - Optional: add **Custom headers**, one `Name: value` per line, such as `Authorization: Bearer <token>` for endpoints that require an API token. They are sent with every delivery
 3. Click **Send test event** to verify delivery
 4. Recent deliveries (last 50) are shown in Settings with status codes and response bodies
 

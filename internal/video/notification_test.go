@@ -28,10 +28,10 @@ func TestGetNotificationPreferences_ExistingRow(t *testing.T) {
 
 	handler := NewHandler(mock, &mockStorage{}, testBaseURL, 0, 0, 0, 0, testJWTSecret, false)
 
-	mock.ExpectQuery(`SELECT view_notification, slack_webhook_url, webhook_url, webhook_secret FROM notification_preferences WHERE user_id = \$1`).
+	mock.ExpectQuery(`SELECT view_notification, slack_webhook_url, webhook_url, webhook_secret, webhook_headers FROM notification_preferences WHERE user_id = \$1`).
 		WithArgs(testUserID).
-		WillReturnRows(pgxmock.NewRows([]string{"view_notification", "slack_webhook_url", "webhook_url", "webhook_secret"}).
-			AddRow("views_only", (*string)(nil), (*string)(nil), (*string)(nil)))
+		WillReturnRows(pgxmock.NewRows([]string{"view_notification", "slack_webhook_url", "webhook_url", "webhook_secret", "webhook_headers"}).
+			AddRow("views_only", (*string)(nil), (*string)(nil), (*string)(nil), map[string]string{}))
 
 	r := chi.NewRouter()
 	r.With(newAuthMiddleware()).Get("/api/settings/notifications", handler.GetNotificationPreferences)
@@ -61,7 +61,7 @@ func TestGetNotificationPreferences_DefaultWhenNoRow(t *testing.T) {
 
 	handler := NewHandler(mock, &mockStorage{}, testBaseURL, 0, 0, 0, 0, testJWTSecret, false)
 
-	mock.ExpectQuery(`SELECT view_notification, slack_webhook_url, webhook_url, webhook_secret FROM notification_preferences WHERE user_id = \$1`).
+	mock.ExpectQuery(`SELECT view_notification, slack_webhook_url, webhook_url, webhook_secret, webhook_headers FROM notification_preferences WHERE user_id = \$1`).
 		WithArgs(testUserID).
 		WillReturnError(pgx.ErrNoRows)
 
@@ -99,7 +99,7 @@ func TestPutNotificationPreferences_ValidMode(t *testing.T) {
 	handler := NewHandler(mock, &mockStorage{}, testBaseURL, 0, 0, 0, 0, testJWTSecret, false)
 
 	mock.ExpectExec(`INSERT INTO notification_preferences`).
-		WithArgs(testUserID, "digest", (*string)(nil), (*string)(nil), "").
+		WithArgs(testUserID, "digest", (*string)(nil), (*string)(nil), "", (*map[string]string)(nil)).
 		WillReturnResult(pgxmock.NewResult("INSERT", 1))
 
 	body, _ := json.Marshal(setNotificationPreferencesRequest{NotificationMode: "digest"})
@@ -151,10 +151,10 @@ func TestGetNotificationPreferences_IncludesSlackWebhookUrl(t *testing.T) {
 	handler := NewHandler(mock, &mockStorage{}, testBaseURL, 0, 0, 0, 0, testJWTSecret, false)
 
 	slackURL := "https://hooks.slack.com/services/T/B/X"
-	mock.ExpectQuery(`SELECT view_notification, slack_webhook_url, webhook_url, webhook_secret FROM notification_preferences WHERE user_id = \$1`).
+	mock.ExpectQuery(`SELECT view_notification, slack_webhook_url, webhook_url, webhook_secret, webhook_headers FROM notification_preferences WHERE user_id = \$1`).
 		WithArgs(testUserID).
-		WillReturnRows(pgxmock.NewRows([]string{"view_notification", "slack_webhook_url", "webhook_url", "webhook_secret"}).
-			AddRow("views_only", &slackURL, (*string)(nil), (*string)(nil)))
+		WillReturnRows(pgxmock.NewRows([]string{"view_notification", "slack_webhook_url", "webhook_url", "webhook_secret", "webhook_headers"}).
+			AddRow("views_only", &slackURL, (*string)(nil), (*string)(nil), map[string]string{}))
 
 	r := chi.NewRouter()
 	r.With(newAuthMiddleware()).Get("/api/settings/notifications", handler.GetNotificationPreferences)
@@ -187,10 +187,10 @@ func TestGetNotificationPreferences_SlackWebhookUrlNull(t *testing.T) {
 
 	handler := NewHandler(mock, &mockStorage{}, testBaseURL, 0, 0, 0, 0, testJWTSecret, false)
 
-	mock.ExpectQuery(`SELECT view_notification, slack_webhook_url, webhook_url, webhook_secret FROM notification_preferences WHERE user_id = \$1`).
+	mock.ExpectQuery(`SELECT view_notification, slack_webhook_url, webhook_url, webhook_secret, webhook_headers FROM notification_preferences WHERE user_id = \$1`).
 		WithArgs(testUserID).
-		WillReturnRows(pgxmock.NewRows([]string{"view_notification", "slack_webhook_url", "webhook_url", "webhook_secret"}).
-			AddRow("off", (*string)(nil), (*string)(nil), (*string)(nil)))
+		WillReturnRows(pgxmock.NewRows([]string{"view_notification", "slack_webhook_url", "webhook_url", "webhook_secret", "webhook_headers"}).
+			AddRow("off", (*string)(nil), (*string)(nil), (*string)(nil), map[string]string{}))
 
 	r := chi.NewRouter()
 	r.With(newAuthMiddleware()).Get("/api/settings/notifications", handler.GetNotificationPreferences)
@@ -225,7 +225,7 @@ func TestPutNotificationPreferences_SavesSlackWebhookUrl(t *testing.T) {
 
 	slackURL := "https://hooks.slack.com/services/T/B/X"
 	mock.ExpectExec(`INSERT INTO notification_preferences`).
-		WithArgs(testUserID, "views_only", &slackURL, (*string)(nil), "").
+		WithArgs(testUserID, "views_only", &slackURL, (*string)(nil), "", (*map[string]string)(nil)).
 		WillReturnResult(pgxmock.NewResult("INSERT", 1))
 
 	body := []byte(`{"notificationMode":"views_only","slackWebhookUrl":"https://hooks.slack.com/services/T/B/X"}`)
@@ -255,7 +255,7 @@ func TestPutNotificationPreferences_ClearsSlackWebhookUrl(t *testing.T) {
 	handler := NewHandler(mock, &mockStorage{}, testBaseURL, 0, 0, 0, 0, testJWTSecret, false)
 
 	mock.ExpectExec(`INSERT INTO notification_preferences`).
-		WithArgs(testUserID, "off", (*string)(nil), (*string)(nil), "").
+		WithArgs(testUserID, "off", (*string)(nil), (*string)(nil), "", (*map[string]string)(nil)).
 		WillReturnResult(pgxmock.NewResult("INSERT", 1))
 
 	body := []byte(`{"notificationMode":"off","slackWebhookUrl":""}`)
@@ -758,10 +758,10 @@ func TestGetNotificationPreferences_IncludesWebhook(t *testing.T) {
 
 	webhookURL := "https://example.com/webhook"
 	webhookSecret := "abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890"
-	mock.ExpectQuery(`SELECT view_notification, slack_webhook_url, webhook_url, webhook_secret FROM notification_preferences WHERE user_id = \$1`).
+	mock.ExpectQuery(`SELECT view_notification, slack_webhook_url, webhook_url, webhook_secret, webhook_headers FROM notification_preferences WHERE user_id = \$1`).
 		WithArgs(testUserID).
-		WillReturnRows(pgxmock.NewRows([]string{"view_notification", "slack_webhook_url", "webhook_url", "webhook_secret"}).
-			AddRow("off", (*string)(nil), &webhookURL, &webhookSecret))
+		WillReturnRows(pgxmock.NewRows([]string{"view_notification", "slack_webhook_url", "webhook_url", "webhook_secret", "webhook_headers"}).
+			AddRow("off", (*string)(nil), &webhookURL, &webhookSecret, map[string]string{}))
 
 	r := chi.NewRouter()
 	r.With(newAuthMiddleware()).Get("/api/settings/notifications", handler.GetNotificationPreferences)
@@ -796,7 +796,7 @@ func TestPutNotificationPreferences_SavesWebhookUrl(t *testing.T) {
 
 	webhookURL := "https://example.com/webhook"
 	mock.ExpectExec(`INSERT INTO notification_preferences`).
-		WithArgs(testUserID, "views_only", (*string)(nil), &webhookURL, pgxmock.AnyArg()).
+		WithArgs(testUserID, "views_only", (*string)(nil), &webhookURL, pgxmock.AnyArg(), (*map[string]string)(nil)).
 		WillReturnResult(pgxmock.NewResult("INSERT", 1))
 
 	body := []byte(`{"notificationMode":"views_only","webhookUrl":"https://example.com/webhook"}`)
@@ -859,7 +859,7 @@ func TestPutNotificationPreferences_AllowsLocalhostHttp(t *testing.T) {
 
 	localhostURL := "http://localhost:8080/webhook"
 	mock.ExpectExec(`INSERT INTO notification_preferences`).
-		WithArgs(testUserID, "off", (*string)(nil), &localhostURL, pgxmock.AnyArg()).
+		WithArgs(testUserID, "off", (*string)(nil), &localhostURL, pgxmock.AnyArg(), (*map[string]string)(nil)).
 		WillReturnResult(pgxmock.NewResult("INSERT", 1))
 
 	body := []byte(`{"notificationMode":"off","webhookUrl":"http://localhost:8080/webhook"}`)
@@ -889,7 +889,7 @@ func TestPutNotificationPreferences_ClearsWebhookWithEmpty(t *testing.T) {
 	handler := NewHandler(mock, &mockStorage{}, testBaseURL, 0, 0, 0, 0, testJWTSecret, false)
 
 	mock.ExpectExec(`INSERT INTO notification_preferences`).
-		WithArgs(testUserID, "off", (*string)(nil), (*string)(nil), "").
+		WithArgs(testUserID, "off", (*string)(nil), (*string)(nil), "", (*map[string]string)(nil)).
 		WillReturnResult(pgxmock.NewResult("INSERT", 1))
 
 	body := []byte(`{"notificationMode":"off","webhookUrl":""}`)
@@ -979,7 +979,7 @@ func TestTestWebhook_NoUrl(t *testing.T) {
 
 	handler := NewHandler(mock, &mockStorage{}, testBaseURL, 0, 0, 0, 0, testJWTSecret, false)
 
-	mock.ExpectQuery(`SELECT webhook_url, webhook_secret FROM notification_preferences WHERE user_id = \$1`).
+	mock.ExpectQuery(`SELECT webhook_url, webhook_secret, webhook_headers`).
 		WithArgs(testUserID).
 		WillReturnError(pgx.ErrNoRows)
 
@@ -1011,9 +1011,9 @@ func TestTestWebhook_Success(t *testing.T) {
 
 	webhookURL := fakeServer.URL
 	webhookSecret := "testsecret123"
-	mock.ExpectQuery(`SELECT webhook_url, webhook_secret FROM notification_preferences WHERE user_id = \$1`).
+	mock.ExpectQuery(`SELECT webhook_url, webhook_secret, webhook_headers`).
 		WithArgs(testUserID).
-		WillReturnRows(pgxmock.NewRows([]string{"webhook_url", "webhook_secret"}).AddRow(&webhookURL, &webhookSecret))
+		WillReturnRows(pgxmock.NewRows([]string{"webhook_url", "webhook_secret", "webhook_headers"}).AddRow(&webhookURL, &webhookSecret, map[string]string{}))
 
 	// The webhook client will log the delivery attempt
 	mock.ExpectExec(`INSERT INTO webhook_deliveries`).
@@ -1284,5 +1284,140 @@ func TestResolveAndNotify_SlackFiresWhenVideoOverrideIsEvery(t *testing.T) {
 
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Errorf("unmet expectations: %v", err)
+	}
+}
+
+func TestGetNotificationPreferences_IncludesWebhookHeaders(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mock.Close()
+
+	handler := NewHandler(mock, &mockStorage{}, testBaseURL, 0, 0, 0, 0, testJWTSecret, false)
+
+	webhookURL := "https://example.com/webhook"
+	secret := "s"
+	mock.ExpectQuery(`SELECT view_notification, slack_webhook_url, webhook_url, webhook_secret, webhook_headers FROM notification_preferences WHERE user_id = \$1`).
+		WithArgs(testUserID).
+		WillReturnRows(pgxmock.NewRows([]string{"view_notification", "slack_webhook_url", "webhook_url", "webhook_secret", "webhook_headers"}).
+			AddRow("off", (*string)(nil), &webhookURL, &secret, map[string]string{"Authorization": "Bearer t"}))
+
+	r := chi.NewRouter()
+	r.With(newAuthMiddleware()).Get("/api/settings/notifications", handler.GetNotificationPreferences)
+
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, authenticatedRequest(t, http.MethodGet, "/api/settings/notifications", nil))
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var resp struct {
+		WebhookHeaders map[string]string `json:"webhookHeaders"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if resp.WebhookHeaders["Authorization"] != "Bearer t" {
+		t.Errorf("expected Authorization header in response, got %v", resp.WebhookHeaders)
+	}
+}
+
+func TestPutNotificationPreferences_SavesWebhookHeaders(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mock.Close()
+
+	handler := NewHandler(mock, &mockStorage{}, testBaseURL, 0, 0, 0, 0, testJWTSecret, false)
+
+	webhookURL := "https://example.com/webhook"
+	headers := map[string]string{"Authorization": "Bearer t"}
+	mock.ExpectExec(`INSERT INTO notification_preferences`).
+		WithArgs(testUserID, "off", (*string)(nil), &webhookURL, pgxmock.AnyArg(), &headers).
+		WillReturnResult(pgxmock.NewResult("INSERT", 1))
+
+	body := []byte(`{"notificationMode":"off","webhookUrl":"https://example.com/webhook","webhookHeaders":{"Authorization":"Bearer t"}}`)
+
+	r := chi.NewRouter()
+	r.With(newAuthMiddleware()).Put("/api/settings/notifications", handler.PutNotificationPreferences)
+
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, authenticatedRequest(t, http.MethodPut, "/api/settings/notifications", body))
+
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("expected 204, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Errorf("unmet expectations: %v", err)
+	}
+}
+
+func TestPutNotificationPreferences_RejectsReservedWebhookHeader(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mock.Close()
+
+	handler := NewHandler(mock, &mockStorage{}, testBaseURL, 0, 0, 0, 0, testJWTSecret, false)
+
+	body := []byte(`{"notificationMode":"off","webhookUrl":"https://example.com/webhook","webhookHeaders":{"X-Webhook-Signature":"forged"}}`)
+
+	r := chi.NewRouter()
+	r.With(newAuthMiddleware()).Put("/api/settings/notifications", handler.PutNotificationPreferences)
+
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, authenticatedRequest(t, http.MethodPut, "/api/settings/notifications", body))
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Errorf("unmet expectations: %v", err)
+	}
+}
+
+func TestTestWebhook_SendsCustomHeaders(t *testing.T) {
+	allowLocalWebhookTargets(t)
+	mock, err := pgxmock.NewPool()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mock.Close()
+
+	handler := NewHandler(mock, &mockStorage{}, testBaseURL, 0, 0, 0, 0, testJWTSecret, false)
+
+	var gotAuth string
+	fakeServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer fakeServer.Close()
+
+	webhookURL := fakeServer.URL
+	secret := "s"
+	mock.ExpectQuery(`SELECT webhook_url, webhook_secret, webhook_headers`).
+		WithArgs(testUserID).
+		WillReturnRows(pgxmock.NewRows([]string{"webhook_url", "webhook_secret", "webhook_headers"}).
+			AddRow(&webhookURL, &secret, map[string]string{"Authorization": "Bearer t"}))
+	mock.ExpectExec(`INSERT INTO webhook_deliveries`).
+		WithArgs(testUserID, "webhook.test", pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), 1).
+		WillReturnResult(pgxmock.NewResult("INSERT", 1))
+
+	handler.SetWebhookClient(webhook.New(mock))
+
+	r := chi.NewRouter()
+	r.With(newAuthMiddleware()).Post("/api/settings/notifications/test-webhook", handler.TestWebhook)
+
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, authenticatedRequest(t, http.MethodPost, "/api/settings/notifications/test-webhook", nil))
+
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("expected 204, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if gotAuth != "Bearer t" {
+		t.Errorf("Authorization = %q, want %q", gotAuth, "Bearer t")
 	}
 }

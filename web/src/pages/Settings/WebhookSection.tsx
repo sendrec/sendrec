@@ -10,11 +10,27 @@ function formatJson(value: string): string {
   }
 }
 
+function formatHeaders(headers: Record<string, string>): string {
+  return Object.entries(headers).map(([name, value]) => `${name}: ${value}`).join("\n");
+}
+
+function parseHeaders(text: string): Record<string, string> {
+  const headers: Record<string, string> = {};
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    const colon = line.indexOf(":");
+    if (colon < 1) throw new Error(`Header line "${line.trim()}" must look like Name: value`);
+    headers[line.slice(0, colon).trim()] = line.slice(colon + 1).trim();
+  }
+  return headers;
+}
+
 interface WebhookSectionProps {
   initialNotificationMode: string;
   initialWebhookUrl: string;
   initialSavedWebhookUrl: string;
   initialWebhookSecret: string;
+  initialWebhookHeaders: Record<string, string>;
   initialSavedSlackUrl: string;
 }
 
@@ -23,11 +39,13 @@ export function WebhookSection({
   initialWebhookUrl,
   initialSavedWebhookUrl,
   initialWebhookSecret,
+  initialWebhookHeaders,
   initialSavedSlackUrl,
 }: WebhookSectionProps) {
   const [webhookUrl, setWebhookUrl] = useState(initialWebhookUrl);
   const [savedWebhookUrl, setSavedWebhookUrl] = useState(initialSavedWebhookUrl);
   const [webhookSecret, setWebhookSecret] = useState(initialWebhookSecret);
+  const [headersText, setHeadersText] = useState(() => formatHeaders(initialWebhookHeaders));
   const [savingWebhook, setSavingWebhook] = useState(false);
   const [testingWebhook, setTestingWebhook] = useState(false);
   const [webhookError, setWebhookError] = useState("");
@@ -57,6 +75,7 @@ export function WebhookSection({
           notificationMode: initialNotificationMode,
           slackWebhookUrl: initialSavedSlackUrl || undefined,
           webhookUrl: webhookUrl || undefined,
+          webhookHeaders: parseHeaders(headersText),
         }),
       });
       setSavedWebhookUrl(webhookUrl);
@@ -117,6 +136,20 @@ export function WebhookSection({
           placeholder="https://example.com/webhook"
         />
         <span className="form-hint">Receive HTTP POST notifications for video events (n8n, Zapier, custom).</span>
+      </div>
+
+      <div className="form-field">
+        <label className="form-label" htmlFor="webhook-headers">Custom headers</label>
+        <textarea
+          id="webhook-headers"
+          className="form-input"
+          rows={3}
+          value={headersText}
+          onChange={(e) => setHeadersText(e.target.value)}
+          placeholder="Authorization: Bearer your-token"
+          spellCheck={false}
+        />
+        <span className="form-hint">One per line, as Name: value. Sent with every delivery, e.g. an API token your endpoint requires.</span>
       </div>
 
       {webhookSecret && (

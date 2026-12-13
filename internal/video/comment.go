@@ -250,9 +250,9 @@ func (h *Handler) PostWatchComment(w http.ResponseWriter, r *http.Request) {
 				authorName = "Anonymous"
 			}
 			if h.webhookClient != nil {
-				wURL, wSecret, wErr := h.webhookClient.LookupConfigByUserID(ctx, ownerID)
+				wCfg, wErr := h.webhookClient.LookupConfigByUserID(ctx, ownerID)
 				if wErr == nil {
-					if err := h.webhookClient.Dispatch(ctx, ownerID, wURL, wSecret, webhook.Event{
+					if err := h.webhookClient.Dispatch(ctx, ownerID, wCfg, webhook.Event{
 						Name:      "video.comment",
 						Timestamp: time.Now().UTC(),
 						Data: map[string]any{

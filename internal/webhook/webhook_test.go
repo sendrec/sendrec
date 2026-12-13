@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -94,7 +95,7 @@ func TestDispatchSuccess(t *testing.T) {
 	client := New(mock)
 	client.retryDelays = []time.Duration{1 * time.Millisecond, 1 * time.Millisecond}
 
-	err = client.Dispatch(context.Background(), "user-1", server.URL, "my-secret", event)
+	err = client.Dispatch(context.Background(), "user-1", Config{URL: server.URL, Secret: "my-secret"}, event)
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
 	}
@@ -150,7 +151,7 @@ func TestDispatchRetryOnServerError(t *testing.T) {
 	client := New(mock)
 	client.retryDelays = []time.Duration{1 * time.Millisecond, 1 * time.Millisecond}
 
-	err = client.Dispatch(context.Background(), "user-1", server.URL, "secret", event)
+	err = client.Dispatch(context.Background(), "user-1", Config{URL: server.URL, Secret: "secret"}, event)
 	if err != nil {
 		t.Fatalf("expected no error after successful retry, got %v", err)
 	}
@@ -193,7 +194,7 @@ func TestDispatchAllRetriesFail(t *testing.T) {
 	client := New(mock)
 	client.retryDelays = []time.Duration{1 * time.Millisecond, 1 * time.Millisecond}
 
-	err = client.Dispatch(context.Background(), "user-1", server.URL, "secret", event)
+	err = client.Dispatch(context.Background(), "user-1", Config{URL: server.URL, Secret: "secret"}, event)
 	if err == nil {
 		t.Fatal("expected error after all retries failed, got nil")
 	}
@@ -237,7 +238,7 @@ func TestDispatchConnectionError(t *testing.T) {
 	client := New(mock)
 	client.retryDelays = []time.Duration{1 * time.Millisecond, 1 * time.Millisecond}
 
-	err = client.Dispatch(context.Background(), "user-1", unreachableURL, "secret", event)
+	err = client.Dispatch(context.Background(), "user-1", Config{URL: unreachableURL, Secret: "secret"}, event)
 	if err == nil {
 		t.Fatal("expected error for unreachable URL, got nil")
 	}
@@ -273,7 +274,7 @@ func TestResponseBodyTruncation(t *testing.T) {
 	client := New(mock)
 	client.retryDelays = []time.Duration{1 * time.Millisecond, 1 * time.Millisecond}
 
-	err = client.Dispatch(context.Background(), "user-1", server.URL, "secret", event)
+	err = client.Dispatch(context.Background(), "user-1", Config{URL: server.URL, Secret: "secret"}, event)
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
 	}
@@ -284,7 +285,7 @@ func TestResponseBodyTruncation(t *testing.T) {
 	}
 
 	// Directly test doPost to verify truncation behavior
-	statusCode, respBody, postErr := client.doPost(context.Background(), server.URL, []byte("{}"), "sha256=test")
+	statusCode, respBody, postErr := client.doPost(context.Background(), Config{URL: server.URL}, []byte("{}"), "sha256=test")
 	if postErr != nil {
 		t.Fatalf("doPost error: %v", postErr)
 	}
@@ -297,5 +298,72 @@ func TestResponseBodyTruncation(t *testing.T) {
 
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Errorf("unmet mock expectations: %v", err)
+	}
+}
+
+func TestDispatchSendsCustomHeaders(t *testing.T) {
+	allowLocalDispatch(t)
+	mock, err := pgxmock.NewPool()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mock.Close()
+
+	var received http.Header
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		received = r.Header.Clone()
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	expectDeliveryLog(mock, "video.viewed", 1)
+
+	cfg := Config{
+		URL:     server.URL,
+		Secret:  "secret",
+		Headers: map[string]string{"Authorization": "Bearer tok-123", "x-api-key": "k"},
+	}
+	if err := New(mock).Dispatch(context.Background(), "user-1", cfg, Event{Name: "video.viewed"}); err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+
+	if got := received.Get("Authorization"); got != "Bearer tok-123" {
+		t.Errorf("Authorization = %q, want %q", got, "Bearer tok-123")
+	}
+	if got := received.Get("X-Api-Key"); got != "k" {
+		t.Errorf("X-Api-Key = %q, want %q", got, "k")
+	}
+	if received.Get("X-Webhook-Signature") == "" {
+		t.Error("signature header missing")
+	}
+}
+
+func TestValidateHeaders(t *testing.T) {
+	tooMany := map[string]string{}
+	for i := 0; i <= MaxHeaders; i++ {
+		tooMany[fmt.Sprintf("X-H%d", i)] = "v"
+	}
+	tests := []struct {
+		name    string
+		headers map[string]string
+		wantErr bool
+	}{
+		{"empty", nil, false},
+		{"auth token", map[string]string{"Authorization": "Bearer abc", "X-API-Key": "k"}, false},
+		{"reserved signature", map[string]string{"x-webhook-signature": "forged"}, true},
+		{"reserved content type", map[string]string{"Content-Type": "text/plain"}, true},
+		{"reserved host", map[string]string{"Host": "internal"}, true},
+		{"invalid name", map[string]string{"Bad Header": "v"}, true},
+		{"empty name", map[string]string{"": "v"}, true},
+		{"newline in value", map[string]string{"X-Token": "a\r\nX-Evil: 1"}, true},
+		{"value too long", map[string]string{"X-Token": strings.Repeat("a", MaxHeaderValueLength+1)}, true},
+		{"too many", tooMany, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if msg := ValidateHeaders(tt.headers); (msg != "") != tt.wantErr {
+				t.Errorf("ValidateHeaders() = %q, wantErr %v", msg, tt.wantErr)
+			}
+		})
 	}
 }

@@ -91,7 +91,7 @@ func TestCompositeJob_DispatchesVideoReadyWhenDone(t *testing.T) {
 	hook := "https://hooks.example.com/x"
 	secret := "s"
 	wm.ExpectQuery(`SELECT webhook_url, webhook_secret`).WithArgs(testUserID).
-		WillReturnRows(pgxmock.NewRows([]string{"webhook_url", "webhook_secret"}).AddRow(&hook, &secret))
+		WillReturnRows(pgxmock.NewRows([]string{"webhook_url", "webhook_secret", "webhook_headers"}).AddRow(&hook, &secret, map[string]string{}))
 	wm.ExpectExec(`INSERT INTO webhook_deliveries`).
 		WithArgs(testUserID, "video.ready", pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), 1).
 		WillReturnResult(pgxmock.NewResult("INSERT", 1))
