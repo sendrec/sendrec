@@ -127,9 +127,9 @@ func (h *Handler) RecordCTAClick(w http.ResponseWriter, r *http.Request) {
 			if err := h.db.QueryRow(ctx,
 				`SELECT user_id, title FROM videos WHERE id = $1`, videoID,
 			).Scan(&ownerID, &ctaTitle); err == nil {
-				wURL, wSecret, wErr := h.webhookClient.LookupConfigByUserID(ctx, ownerID)
+				wCfg, wErr := h.webhookClient.LookupConfigByUserID(ctx, ownerID)
 				if wErr == nil {
-					if err := h.webhookClient.Dispatch(ctx, ownerID, wURL, wSecret, webhook.Event{
+					if err := h.webhookClient.Dispatch(ctx, ownerID, wCfg, webhook.Event{
 						Name:      "video.cta_click",
 						Timestamp: time.Now().UTC(),
 						Data: map[string]any{
@@ -184,9 +184,9 @@ func (h *Handler) RecordMilestone(w http.ResponseWriter, r *http.Request) {
 			if err := h.db.QueryRow(ctx,
 				`SELECT user_id, title FROM videos WHERE id = $1`, videoID,
 			).Scan(&ownerID, &milestoneTitle); err == nil {
-				wURL, wSecret, wErr := h.webhookClient.LookupConfigByUserID(ctx, ownerID)
+				wCfg, wErr := h.webhookClient.LookupConfigByUserID(ctx, ownerID)
 				if wErr == nil {
-					if err := h.webhookClient.Dispatch(ctx, ownerID, wURL, wSecret, webhook.Event{
+					if err := h.webhookClient.Dispatch(ctx, ownerID, wCfg, webhook.Event{
 						Name:      "video.milestone",
 						Timestamp: time.Now().UTC(),
 						Data: map[string]any{

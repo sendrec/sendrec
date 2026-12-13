@@ -1209,6 +1209,70 @@ describe("Settings", () => {
       expect(payload.webhookUrl).toBe("https://example.com/hook");
     });
 
+    it("loads saved custom headers and sends edited ones on save", async () => {
+      const user = userEvent.setup();
+      mockApiFetch
+        .mockResolvedValueOnce({ name: "Alice", email: "alice@example.com" })
+        .mockResolvedValueOnce({
+          notificationMode: "off",
+          slackWebhookUrl: null,
+          webhookUrl: "https://example.com/hook",
+          webhookSecret: "whsec_abc123",
+          webhookHeaders: { Authorization: "Bearer old" },
+        })
+        .mockResolvedValueOnce({ brandingEnabled: false })
+        .mockResolvedValueOnce([])
+        .mockRejectedValueOnce(new Error("Not Found")) // billing
+        .mockResolvedValueOnce([]) // integrations
+        .mockResolvedValueOnce({ identities: [], hasPassword: false }) // identities
+        .mockResolvedValueOnce(undefined) // viewer verification
+        .mockResolvedValueOnce([]) // deliveries
+        .mockResolvedValueOnce(undefined) // PUT notifications
+        .mockResolvedValueOnce({ notificationMode: "off", webhookSecret: "whsec_abc123" }); // GET after save
+      renderSettings();
+
+      const headers = await screen.findByLabelText("Custom headers");
+      expect(headers).toHaveValue("Authorization: Bearer old");
+
+      await user.clear(headers);
+      await user.type(headers, "Authorization: Bearer new{enter}X-Api-Key:  k1 ");
+      await user.click(screen.getByRole("button", { name: "Save webhook" }));
+
+      await waitFor(() => {
+        expect(screen.getByText("Saved")).toBeInTheDocument();
+      });
+      const saveCall = mockApiFetch.mock.calls.find(
+        (call: unknown[]) =>
+          call[0] === "/api/settings/notifications" &&
+          (call[1] as { method: string })?.method === "PUT"
+      );
+      const payload = JSON.parse((saveCall![1] as { body: string }).body);
+      expect(payload.webhookHeaders).toEqual({ Authorization: "Bearer new", "X-Api-Key": "k1" });
+    });
+
+    it("rejects a custom header line without a colon", async () => {
+      const user = userEvent.setup();
+      mockApiFetch
+        .mockResolvedValueOnce({ name: "Alice", email: "alice@example.com" })
+        .mockResolvedValueOnce({ notificationMode: "off", slackWebhookUrl: null, webhookUrl: null, webhookSecret: null })
+        .mockResolvedValueOnce({ brandingEnabled: false })
+        .mockResolvedValueOnce([])
+        .mockRejectedValueOnce(new Error("Not Found")) // billing
+        .mockResolvedValueOnce([]) // integrations
+        .mockResolvedValueOnce({ identities: [], hasPassword: false }) // identities
+        .mockResolvedValueOnce(undefined); // viewer verification
+      renderSettings();
+
+      await user.type(await screen.findByLabelText("Custom headers"), "Bearer abc");
+      await user.click(screen.getByRole("button", { name: "Save webhook" }));
+
+      expect(await screen.findByText('Header line "Bearer abc" must look like Name: value')).toBeInTheDocument();
+      const putCall = mockApiFetch.mock.calls.find(
+        (call: unknown[]) => (call[1] as { method?: string })?.method === "PUT"
+      );
+      expect(putCall).toBeUndefined();
+    });
+
     it("shows deliveries table when webhook is configured", async () => {
       mockApiFetch
         .mockResolvedValueOnce({ name: "Alice", email: "alice@example.com" })

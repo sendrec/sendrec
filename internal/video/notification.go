@@ -51,16 +51,20 @@ var validViewNotificationModes = map[string]bool{
 }
 
 type notificationPreferencesResponse struct {
-	NotificationMode string  `json:"notificationMode"`
-	SlackWebhookUrl  *string `json:"slackWebhookUrl"`
-	WebhookUrl       *string `json:"webhookUrl"`
-	WebhookSecret    *string `json:"webhookSecret"`
+	NotificationMode string            `json:"notificationMode"`
+	SlackWebhookUrl  *string           `json:"slackWebhookUrl"`
+	WebhookUrl       *string           `json:"webhookUrl"`
+	WebhookSecret    *string           `json:"webhookSecret"`
+	WebhookHeaders   map[string]string `json:"webhookHeaders"`
 }
 
 type setNotificationPreferencesRequest struct {
 	NotificationMode string  `json:"notificationMode"`
 	SlackWebhookUrl  *string `json:"slackWebhookUrl,omitempty"`
 	WebhookUrl       *string `json:"webhookUrl,omitempty"`
+	// Absent keeps the saved headers, so callers that only change the mode or
+	// Slack URL do not wipe them.
+	WebhookHeaders *map[string]string `json:"webhookHeaders,omitempty"`
 }
 
 func (h *Handler) GetNotificationPreferences(w http.ResponseWriter, r *http.Request) {
@@ -68,10 +72,11 @@ func (h *Handler) GetNotificationPreferences(w http.ResponseWriter, r *http.Requ
 
 	var notificationMode string
 	var slackWebhookUrl, webhookUrl, webhookSecret *string
+	webhookHeaders := map[string]string{}
 	err := h.db.QueryRow(r.Context(),
-		`SELECT view_notification, slack_webhook_url, webhook_url, webhook_secret FROM notification_preferences WHERE user_id = $1`,
+		`SELECT view_notification, slack_webhook_url, webhook_url, webhook_secret, webhook_headers FROM notification_preferences WHERE user_id = $1`,
 		userID,
-	).Scan(&notificationMode, &slackWebhookUrl, &webhookUrl, &webhookSecret)
+	).Scan(&notificationMode, &slackWebhookUrl, &webhookUrl, &webhookSecret, &webhookHeaders)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			notificationMode = notificationModeOff
@@ -86,6 +91,7 @@ func (h *Handler) GetNotificationPreferences(w http.ResponseWriter, r *http.Requ
 		SlackWebhookUrl:  slackWebhookUrl,
 		WebhookUrl:       webhookUrl,
 		WebhookSecret:    webhookSecret,
+		WebhookHeaders:   webhookHeaders,
 	})
 }
 
@@ -181,12 +187,20 @@ func (h *Handler) PutNotificationPreferences(w http.ResponseWriter, r *http.Requ
 		}
 	}
 
+	if req.WebhookHeaders != nil {
+		if msg := webhook.ValidateHeaders(*req.WebhookHeaders); msg != "" {
+			httputil.WriteError(w, http.StatusBadRequest, msg)
+			return
+		}
+	}
+
 	if _, err := h.db.Exec(r.Context(),
-		`INSERT INTO notification_preferences (user_id, view_notification, slack_webhook_url, webhook_url, webhook_secret)
-		 VALUES ($1, $2, $3, $4, COALESCE(NULLIF($5, ''), NULL))
+		`INSERT INTO notification_preferences (user_id, view_notification, slack_webhook_url, webhook_url, webhook_secret, webhook_headers)
+		 VALUES ($1, $2, $3, $4, COALESCE(NULLIF($5, ''), NULL), COALESCE($6::jsonb, '{}'))
 		 ON CONFLICT (user_id) DO UPDATE SET view_notification = $2, slack_webhook_url = $3, webhook_url = $4,
-		 webhook_secret = COALESCE(notification_preferences.webhook_secret, NULLIF($5, '')), updated_at = now()`,
-		userID, req.NotificationMode, slackWebhookUrl, webhookUrl, webhookSecret,
+		 webhook_secret = COALESCE(notification_preferences.webhook_secret, NULLIF($5, '')),
+		 webhook_headers = COALESCE($6::jsonb, notification_preferences.webhook_headers), updated_at = now()`,
+		userID, req.NotificationMode, slackWebhookUrl, webhookUrl, webhookSecret, req.WebhookHeaders,
 	); err != nil {
 		httputil.WriteError(w, http.StatusInternalServerError, "failed to save preferences")
 		return
@@ -237,10 +251,11 @@ func (h *Handler) RegenerateWebhookSecret(w http.ResponseWriter, r *http.Request
 func (h *Handler) TestWebhook(w http.ResponseWriter, r *http.Request) {
 	userID := auth.UserIDFromContext(r.Context())
 	var webhookURL, webhookSecret *string
+	var webhookHeaders map[string]string
 	err := h.db.QueryRow(r.Context(),
-		`SELECT webhook_url, webhook_secret FROM notification_preferences WHERE user_id = $1`,
+		`SELECT webhook_url, webhook_secret, webhook_headers FROM notification_preferences WHERE user_id = $1`,
 		userID,
-	).Scan(&webhookURL, &webhookSecret)
+	).Scan(&webhookURL, &webhookSecret, &webhookHeaders)
 	if err != nil || webhookURL == nil || webhookSecret == nil {
 		httputil.WriteError(w, http.StatusBadRequest, "no webhook URL configured")
 		return
@@ -250,7 +265,7 @@ func (h *Handler) TestWebhook(w http.ResponseWriter, r *http.Request) {
 		Timestamp: time.Now().UTC(),
 		Data:      map[string]any{"message": "Webhook is working!"},
 	}
-	if err := h.webhookClient.Dispatch(r.Context(), userID, *webhookURL, *webhookSecret, event); err != nil {
+	if err := h.webhookClient.Dispatch(r.Context(), userID, webhook.Config{URL: *webhookURL, Secret: *webhookSecret, Headers: webhookHeaders}, event); err != nil {
 		httputil.WriteError(w, http.StatusBadGateway, "failed to deliver test webhook")
 		return
 	}

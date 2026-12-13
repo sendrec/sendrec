@@ -31,6 +31,7 @@ interface LoadedState {
   webhookUrl: string;
   savedWebhookUrl: string;
   webhookSecret: string;
+  webhookHeaders: Record<string, string>;
   limits: LimitsResponse | null;
   apiKeys: APIKeyItem[];
   brandingEnabled: boolean;
@@ -85,6 +86,7 @@ export function Settings() {
         webhookUrl: "",
         savedWebhookUrl: "",
         webhookSecret: "",
+        webhookHeaders: {},
         apiKeys: [],
         brandingEnabled: false,
         branding: {
@@ -132,7 +134,7 @@ export function Settings() {
       }
 
       const [notifPrefs, limits, keys] = await Promise.all([
-        apiFetch<{ notificationMode: string; slackWebhookUrl: string | null; webhookUrl: string | null; webhookSecret: string | null }>("/api/settings/notifications").catch(() => {
+        apiFetch<{ notificationMode: string; slackWebhookUrl: string | null; webhookUrl: string | null; webhookSecret: string | null; webhookHeaders?: Record<string, string> }>("/api/settings/notifications").catch(() => {
           state.notificationsLoaded = false;
           return undefined;
         }),
@@ -151,6 +153,9 @@ export function Settings() {
         }
         if (notifPrefs.webhookSecret) {
           state.webhookSecret = notifPrefs.webhookSecret;
+        }
+        if (notifPrefs.webhookHeaders) {
+          state.webhookHeaders = notifPrefs.webhookHeaders;
         }
       }
       if (keys) {
@@ -279,6 +284,7 @@ export function Settings() {
             initialWebhookUrl={loaded.webhookUrl}
             initialSavedWebhookUrl={loaded.savedWebhookUrl}
             initialWebhookSecret={loaded.webhookSecret}
+            initialWebhookHeaders={loaded.webhookHeaders}
             initialSavedSlackUrl={loaded.savedSlackUrl}
           />
         </>
