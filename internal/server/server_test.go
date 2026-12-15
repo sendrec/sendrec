@@ -692,6 +692,22 @@ func TestSPAServesExistingFiles(t *testing.T) {
 	}
 }
 
+// Vite puts a content hash in every name under /assets/, so those never go
+// stale. Everything else, and a miss under /assets/, has to be asked for again.
+func TestSPACachesOnlyBuiltAssets(t *testing.T) {
+	srv := newServerWithSPA(testWebFS())
+	for path, want := range map[string]string{
+		"/assets/app.js":     "public, max-age=31536000, immutable",
+		"/assets/missing.js": "",
+		"/":                  "",
+		"/library":           "",
+	} {
+		if got := executeRequest(srv, http.MethodGet, path).Header().Get("Cache-Control"); got != want {
+			t.Errorf("%s: Cache-Control = %q, want %q", path, got, want)
+		}
+	}
+}
+
 func TestSPAFallbackToIndexForUnknownPaths(t *testing.T) {
 	srv := newServerWithSPA(testWebFS())
 	rec := executeRequest(srv, http.MethodGet, "/dashboard/settings")
