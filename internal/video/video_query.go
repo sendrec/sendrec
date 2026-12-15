@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
 	"github.com/sendrec/sendrec/internal/auth"
 	"github.com/sendrec/sendrec/internal/httputil"
 	"github.com/sendrec/sendrec/internal/organization"
@@ -203,8 +204,6 @@ func (h *Handler) Limits(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
-	userID := auth.UserIDFromContext(r.Context())
-
 	limit := defaultPageSize
 	if l, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && l > 0 {
 		limit = l
@@ -220,34 +219,8 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 
 	query := strings.TrimSpace(r.URL.Query().Get("q"))
 
-	baseQuery := `SELECT v.id, v.title, v.status, v.duration, v.share_token, v.created_at, v.share_expires_at,
-		    (SELECT COUNT(*) FROM video_views vv WHERE vv.video_id = v.id) AS view_count,
-		    (SELECT COUNT(DISTINCT vv.viewer_hash) FROM video_views vv WHERE vv.video_id = v.id) AS unique_view_count,
-		    v.thumbnail_key, v.share_password, v.comment_mode,
-		    (SELECT COUNT(*) FROM video_comments vc WHERE vc.video_id = v.id) AS comment_count,
-		    v.transcript_status, v.view_notification, v.download_enabled, v.cta_text, v.cta_url, v.email_gate_enabled, v.summary_status, v.document_status,
-		    v.suggested_title, v.folder_id, v.transcription_language, v.noise_reduction, v.pinned, NULLIF(concat_ws(' ', v.capture_warning, v.processing_error), ''),
-		    COALESCE((SELECT json_agg(json_build_object('id', t.id, 'name', t.name, 'color', t.color) ORDER BY t.name)
-		      FROM video_tags vt JOIN tags t ON t.id = vt.tag_id
-		      WHERE vt.video_id = v.id), '[]'::json) AS tags_json,
-		    COALESCE((SELECT json_agg(json_build_object('id', p.id, 'title', p.title) ORDER BY p.title)
-		      FROM playlist_videos pv JOIN playlists p ON p.id = pv.playlist_id
-		      WHERE pv.video_id = v.id), '[]'::json) AS playlists_json
-		 FROM videos v
-		 WHERE v.status != 'deleted'`
-
-	var args []any
-	paramIdx := 1
-
-	orgID := auth.OrgIDFromContext(r.Context())
-	if orgID != "" {
-		baseQuery += fmt.Sprintf(` AND v.organization_id = $%d`, paramIdx)
-		args = append(args, orgID)
-	} else {
-		baseQuery += fmt.Sprintf(` AND v.user_id = $%d AND v.organization_id IS NULL`, paramIdx)
-		args = append(args, userID)
-	}
-	paramIdx++
+	baseQuery, args := scopedVideosQuery(r.Context())
+	paramIdx := 2
 
 	if query != "" {
 		escaped := strings.NewReplacer(``, ``, `%`, `\%`, `_`, `\_`).Replace(query)
@@ -275,7 +248,7 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 		paramIdx++
 	}
 
-	baseQuery += fmt.Sprintf(` ORDER BY v.created_at DESC LIMIT $%d OFFSET $%d`, paramIdx, paramIdx+1)
+	baseQuery += fmt.Sprintf(` ORDER BY v.created_at DESC, v.id LIMIT $%d OFFSET $%d`, paramIdx, paramIdx+1)
 	args = append(args, limit, offset)
 
 	rows, err := h.db.Query(r.Context(), baseQuery, args...)
@@ -287,46 +260,91 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 
 	items := []listItem{}
 	for rows.Next() {
-		var item listItem
-		var createdAt time.Time
-		var shareExpiresAt *time.Time
-		var thumbnailKey *string
-		var sharePassword *string
-		var tagsJSON string
-		var playlistsJSON string
-		if err := rows.Scan(&item.ID, &item.Title, &item.Status, &item.Duration, &item.ShareToken, &createdAt, &shareExpiresAt, &item.ViewCount, &item.UniqueViewCount, &thumbnailKey, &sharePassword, &item.CommentMode, &item.CommentCount, &item.TranscriptStatus, &item.ViewNotification, &item.DownloadEnabled, &item.CtaText, &item.CtaUrl, &item.EmailGateEnabled, &item.SummaryStatus, &item.DocumentStatus, &item.SuggestedTitle, &item.FolderID, &item.TranscriptionLanguage, &item.NoiseReduction, &item.Pinned, &item.CaptureWarning, &tagsJSON, &playlistsJSON); err != nil {
+		item, err := h.scanListItem(r.Context(), rows)
+		if err != nil {
 			httputil.WriteError(w, http.StatusInternalServerError, "failed to scan video")
 			return
-		}
-		if err := json.Unmarshal([]byte(tagsJSON), &item.Tags); err != nil {
-			item.Tags = make([]listItemTag, 0)
-		}
-		if item.Tags == nil {
-			item.Tags = make([]listItemTag, 0)
-		}
-		if err := json.Unmarshal([]byte(playlistsJSON), &item.Playlists); err != nil {
-			item.Playlists = make([]listItemPlaylist, 0)
-		}
-		if item.Playlists == nil {
-			item.Playlists = make([]listItemPlaylist, 0)
-		}
-		item.CreatedAt = createdAt.Format(time.RFC3339)
-		if shareExpiresAt != nil {
-			formatted := shareExpiresAt.Format(time.RFC3339)
-			item.ShareExpiresAt = &formatted
-		}
-		item.ShareURL = h.baseURL + "/watch/" + item.ShareToken
-		item.HasPassword = sharePassword != nil
-		if thumbnailKey != nil {
-			thumbURL, err := h.storage.GenerateDownloadURL(r.Context(), *thumbnailKey, 1*time.Hour)
-			if err == nil {
-				item.ThumbnailURL = thumbURL
-			}
 		}
 		items = append(items, item)
 	}
 
 	httputil.WriteJSON(w, http.StatusOK, items)
+}
+
+func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
+	query, args := scopedVideosQuery(r.Context())
+	item, err := h.scanListItem(r.Context(), h.db.QueryRow(r.Context(), query+` AND v.id = $2`, append(args, chi.URLParam(r, "id"))...))
+	if err != nil {
+		httputil.WriteError(w, http.StatusNotFound, "video not found")
+		return
+	}
+
+	httputil.WriteJSON(w, http.StatusOK, item)
+}
+
+// scopedVideosQuery selects what scanListItem reads, for the videos of the
+// current workspace or of the user's personal library. Further conditions
+// start at $2.
+func scopedVideosQuery(ctx context.Context) (string, []any) {
+	query := `SELECT v.id, v.title, v.status, v.duration, v.share_token, v.created_at, v.share_expires_at,
+		    (SELECT COUNT(*) FROM video_views vv WHERE vv.video_id = v.id) AS view_count,
+		    (SELECT COUNT(DISTINCT vv.viewer_hash) FROM video_views vv WHERE vv.video_id = v.id) AS unique_view_count,
+		    v.thumbnail_key, v.share_password, v.comment_mode,
+		    (SELECT COUNT(*) FROM video_comments vc WHERE vc.video_id = v.id) AS comment_count,
+		    v.transcript_status, v.view_notification, v.download_enabled, v.cta_text, v.cta_url, v.email_gate_enabled, v.summary_status, v.document_status,
+		    v.suggested_title, v.folder_id, v.transcription_language, v.noise_reduction, v.pinned, NULLIF(concat_ws(' ', v.capture_warning, v.processing_error), ''),
+		    COALESCE((SELECT json_agg(json_build_object('id', t.id, 'name', t.name, 'color', t.color) ORDER BY t.name)
+		      FROM video_tags vt JOIN tags t ON t.id = vt.tag_id
+		      WHERE vt.video_id = v.id), '[]'::json) AS tags_json,
+		    COALESCE((SELECT json_agg(json_build_object('id', p.id, 'title', p.title) ORDER BY p.title)
+		      FROM playlist_videos pv JOIN playlists p ON p.id = pv.playlist_id
+		      WHERE pv.video_id = v.id), '[]'::json) AS playlists_json
+		 FROM videos v
+		 WHERE v.status != 'deleted'`
+
+	if orgID := auth.OrgIDFromContext(ctx); orgID != "" {
+		return query + ` AND v.organization_id = $1`, []any{orgID}
+	}
+	return query + ` AND v.user_id = $1 AND v.organization_id IS NULL`, []any{auth.UserIDFromContext(ctx)}
+}
+
+func (h *Handler) scanListItem(ctx context.Context, row pgx.Row) (listItem, error) {
+	var item listItem
+	var createdAt time.Time
+	var shareExpiresAt *time.Time
+	var thumbnailKey *string
+	var sharePassword *string
+	var tagsJSON string
+	var playlistsJSON string
+	if err := row.Scan(&item.ID, &item.Title, &item.Status, &item.Duration, &item.ShareToken, &createdAt, &shareExpiresAt, &item.ViewCount, &item.UniqueViewCount, &thumbnailKey, &sharePassword, &item.CommentMode, &item.CommentCount, &item.TranscriptStatus, &item.ViewNotification, &item.DownloadEnabled, &item.CtaText, &item.CtaUrl, &item.EmailGateEnabled, &item.SummaryStatus, &item.DocumentStatus, &item.SuggestedTitle, &item.FolderID, &item.TranscriptionLanguage, &item.NoiseReduction, &item.Pinned, &item.CaptureWarning, &tagsJSON, &playlistsJSON); err != nil {
+		return listItem{}, err
+	}
+	if err := json.Unmarshal([]byte(tagsJSON), &item.Tags); err != nil {
+		item.Tags = make([]listItemTag, 0)
+	}
+	if item.Tags == nil {
+		item.Tags = make([]listItemTag, 0)
+	}
+	if err := json.Unmarshal([]byte(playlistsJSON), &item.Playlists); err != nil {
+		item.Playlists = make([]listItemPlaylist, 0)
+	}
+	if item.Playlists == nil {
+		item.Playlists = make([]listItemPlaylist, 0)
+	}
+	item.CreatedAt = createdAt.Format(time.RFC3339)
+	if shareExpiresAt != nil {
+		formatted := shareExpiresAt.Format(time.RFC3339)
+		item.ShareExpiresAt = &formatted
+	}
+	item.ShareURL = h.baseURL + "/watch/" + item.ShareToken
+	item.HasPassword = sharePassword != nil
+	if thumbnailKey != nil {
+		thumbURL, err := h.storage.GenerateDownloadURL(ctx, *thumbnailKey, 1*time.Hour)
+		if err == nil {
+			item.ThumbnailURL = thumbURL
+		}
+	}
+	return item, nil
 }
 
 func (h *Handler) Watch(w http.ResponseWriter, r *http.Request) {

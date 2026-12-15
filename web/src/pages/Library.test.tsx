@@ -368,8 +368,78 @@ describe("Library", () => {
     await userEvent.type(input, "deploy");
 
     await waitFor(() => {
-      expect(mockApiFetch).toHaveBeenCalledWith("/api/videos?q=deploy");
+      expect(mockApiFetch).toHaveBeenCalledWith("/api/videos?q=deploy&limit=50&offset=0");
     });
+  });
+
+  describe("with more videos than one page", () => {
+    const library = Array.from({ length: 160 }, (_, i) =>
+      makeVideo({ id: `v${i}`, title: `Video ${i}`, createdAt: new Date(Date.UTC(2026, 1, 1) - i * 60000).toISOString() }),
+    );
+
+    function serveLibrary() {
+      mockApiFetch.mockImplementation(async (url: string) => {
+        if (url.startsWith("/api/videos?")) {
+          const params = new URLSearchParams(url.split("?")[1]);
+          const limit = Number(params.get("limit"));
+          const offset = Number(params.get("offset"));
+          expect(limit).toBeLessThanOrEqual(100); // the server's maximum
+          return library.slice(offset, offset + limit);
+        }
+        if (url === "/api/videos/limits") return unlimitedLimits;
+        return [];
+      });
+    }
+
+    it("loads older videos on request until there are none left", async () => {
+      serveLibrary();
+      renderLibrary();
+      await screen.findByText("Video 49");
+      expect(screen.queryByText("Video 50")).not.toBeInTheDocument();
+
+      await userEvent.click(screen.getByRole("button", { name: "Load more" }));
+      await screen.findByText("Video 149");
+      await userEvent.click(screen.getByRole("button", { name: "Load more" }));
+      await screen.findByText("Video 159");
+      expect(screen.getAllByRole("checkbox")).toHaveLength(160);
+      expect(screen.queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
+    });
+
+    it("sends large selections in batches the server accepts", async () => {
+      serveLibrary();
+      renderLibrary();
+      await userEvent.click(await screen.findByRole("button", { name: "Load more" }));
+      await screen.findByText("Video 149");
+      await userEvent.click(screen.getByRole("checkbox", { name: "Select Video 0" }));
+      await userEvent.click(screen.getByRole("button", { name: "Select all" }));
+      await userEvent.click(within(document.querySelector<HTMLElement>(".batch-toolbar")!).getByRole("button", { name: "Delete" }));
+      await userEvent.click(within(screen.getByRole("alertdialog")).getByText("Delete"));
+
+      await screen.findByText("Deleted 150 video(s)");
+      const sent = mockApiFetch.mock.calls
+        .filter(([url]) => url === "/api/videos/batch/delete")
+        .map(([, options]) => JSON.parse(options.body).videoIds as string[]);
+      expect(sent.map((ids) => ids.length)).toEqual([100, 50]);
+      expect(new Set(sent.flat()).size).toBe(150);
+    });
+  });
+
+  it("ignores a slow answer for a filter that was changed since", async () => {
+    mockFetch([makeVideo()], unlimitedLimits, [{ id: "f1", name: "Marketing", position: 0, videoCount: 1, createdAt: "" }, { id: "f2", name: "Product", position: 1, videoCount: 1, createdAt: "" }]);
+    renderLibrary();
+    await screen.findByText("My Recording");
+
+    let answerSlow: (videos: unknown[]) => void = () => {};
+    mockApiFetch.mockImplementation((url: string) => {
+      if (url.includes("folder_id=f1")) return new Promise((resolve) => { answerSlow = resolve; });
+      if (url.includes("folder_id=f2")) return Promise.resolve([makeVideo({ title: "In Product" })]);
+      return Promise.resolve(unlimitedLimits);
+    });
+    await userEvent.click(screen.getByRole("button", { name: /Marketing/ }));
+    await userEvent.click(screen.getByRole("button", { name: /Product/ }));
+    await screen.findByText("In Product");
+    await act(async () => answerSlow([makeVideo({ title: "In Marketing" })]));
+    expect(screen.getByText("In Product")).toBeInTheDocument();
   });
 
   it("shows singular view count", async () => {

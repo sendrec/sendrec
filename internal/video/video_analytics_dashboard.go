@@ -202,10 +202,9 @@ func (h *Handler) AnalyticsDashboard(w http.ResponseWriter, r *http.Request) {
 		        COUNT(DISTINCT vv.viewer_hash) AS unique_views,
 		        v.share_token,
 		        CASE WHEN v.thumbnail_key IS NOT NULL AND v.thumbnail_key != '' THEN true ELSE false END AS has_thumbnail,
-		        COALESCE(MAX(vm.milestone), 0) AS completion
+		        COALESCE((SELECT MAX(vm.milestone) FROM view_milestones vm WHERE vm.video_id = v.id), 0) AS completion
 		 FROM videos v
 		 LEFT JOIN video_views vv ON vv.video_id = v.id AND vv.created_at >= $2
-		 LEFT JOIN view_milestones vm ON vm.video_id = v.id
 		 WHERE %s AND v.status != 'deleted'
 		 GROUP BY v.id, v.title, v.share_token, v.thumbnail_key
 		 ORDER BY views DESC

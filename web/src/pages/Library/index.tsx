@@ -18,10 +18,18 @@ interface Playlist {
   videoCount: number;
 }
 
+const PAGE_SIZE = 50;
+// The server's maximum for one list request and for one batch request.
+const MAX_PER_REQUEST = 100;
+
 export function Library() {
   const { selectedOrg } = useOrganization();
   const isViewer = selectedOrg?.role === "viewer";
   const [videos, setVideos] = useState<Video[]>([]);
+  const [requestedCount, setRequestedCount] = useState(PAGE_SIZE);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const latestRequest = useRef(0);
   const [loading, setLoading] = useState(true);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const toast = useToast();
@@ -68,18 +76,32 @@ export function Library() {
     return sorted;
   }, [videos, sortBy]);
 
-  const fetchVideosAndLimits = useCallback(async (query = "", filter = "all") => {
+  // Fetches everything shown so far again, so polling, edits and "Load more"
+  // cannot leave gaps or stale rows.
+  // shortcut: one request per 100 loaded videos, poll single pages if libraries reach about 1,000.
+  const fetchVideosAndLimits = useCallback(async (query = "", filter = "all", count = PAGE_SIZE) => {
+    const request = ++latestRequest.current;
+    // Set before the answer, so a poll starting meanwhile asks for as much.
+    setRequestedCount(count);
     const params = new URLSearchParams();
     if (query) params.set("q", query);
     if (filter.startsWith("folder:")) params.set("folder_id", filter.slice(7));
     else if (filter === "unfiled") params.set("folder_id", "unfiled");
     else if (filter.startsWith("tag:")) params.set("tag_id", filter.slice(4));
-    const qs = params.toString();
-    const [videosResult, limitsResult] = await Promise.all([
-      apiFetch<Video[]>(`/api/videos${qs ? `?${qs}` : ""}`),
+    const pages: Promise<Video[] | undefined>[] = [];
+    for (let offset = 0; offset < count; offset += MAX_PER_REQUEST) {
+      params.set("limit", String(Math.min(MAX_PER_REQUEST, count - offset)));
+      params.set("offset", String(offset));
+      pages.push(apiFetch<Video[]>(`/api/videos?${params}`));
+    }
+    const [limitsResult, results] = await Promise.all([
       apiFetch<LimitsResponse>("/api/videos/limits"),
+      Promise.all(pages),
     ]);
-    setVideos(videosResult ?? []);
+    if (request !== latestRequest.current) return;
+    const loaded = results.flatMap((page) => page ?? []);
+    setVideos(loaded);
+    setHasMore(loaded.length === count);
     setLimits(limitsResult ?? null);
   }, []);
 
@@ -116,14 +138,14 @@ export function Library() {
 
     const interval = setInterval(async () => {
       try {
-        await fetchVideosAndLimits(searchQuery, activeFilter);
+        await fetchVideosAndLimits(searchQuery, activeFilter, requestedCount);
       } catch {
         // ignore poll errors
       }
     }, 5000);
 
     return () => clearInterval(interval);
-  }, [videos, searchQuery, activeFilter, fetchVideosAndLimits]);
+  }, [videos, searchQuery, activeFilter, requestedCount, fetchVideosAndLimits]);
 
   useEffect(() => {
     if (!openMenuId) return;
@@ -156,6 +178,17 @@ export function Library() {
     debounceRef.current = setTimeout(() => {
       fetchVideosAndLimits(value, activeFilter);
     }, 300);
+  }
+
+  async function loadMore() {
+    setLoadingMore(true);
+    try {
+      await fetchVideosAndLimits(searchQuery, activeFilter, requestedCount + MAX_PER_REQUEST);
+    } catch {
+      toast.show("Failed to load more videos");
+    } finally {
+      setLoadingMore(false);
+    }
   }
 
   function handleFilterChange(filter: string) {
@@ -270,6 +303,16 @@ export function Library() {
     setSelectedIds(new Set());
   }
 
+  async function postBatch(path: string, body: Record<string, unknown> = {}) {
+    const ids = Array.from(selectedIds);
+    for (let i = 0; i < ids.length; i += MAX_PER_REQUEST) {
+      await apiFetch(path, {
+        method: "POST",
+        body: JSON.stringify({ videoIds: ids.slice(i, i + MAX_PER_REQUEST), ...body }),
+      });
+    }
+  }
+
   function batchDelete() {
     const count = selectedIds.size;
     setConfirmDialog({
@@ -280,17 +323,14 @@ export function Library() {
         setConfirmDialog(null);
         setBatchLoading(true);
         try {
-          await apiFetch("/api/videos/batch/delete", {
-            method: "POST",
-            body: JSON.stringify({ videoIds: Array.from(selectedIds) }),
-          });
+          await postBatch("/api/videos/batch/delete");
           toast.show(`Deleted ${count} video(s)`);
           setSelectedIds(new Set());
-          fetchVideosAndLimits(searchQuery, activeFilter);
         } catch {
           toast.show("Failed to delete videos");
         } finally {
           setBatchLoading(false);
+          fetchVideosAndLimits(searchQuery, activeFilter, requestedCount);
         }
       },
     });
@@ -299,18 +339,15 @@ export function Library() {
   async function batchSetFolder(folderId: string | null) {
     setBatchLoading(true);
     try {
-      await apiFetch("/api/videos/batch/folder", {
-        method: "POST",
-        body: JSON.stringify({ videoIds: Array.from(selectedIds), folderId }),
-      });
+      await postBatch("/api/videos/batch/folder", { folderId });
       toast.show("Moved videos");
       setSelectedIds(new Set());
-      fetchVideosAndLimits(searchQuery, activeFilter);
-      fetchFoldersAndTags();
     } catch {
       toast.show("Failed to move videos");
     } finally {
       setBatchLoading(false);
+      fetchVideosAndLimits(searchQuery, activeFilter, requestedCount);
+      fetchFoldersAndTags();
     }
   }
 
@@ -473,6 +510,9 @@ export function Library() {
           onTogglePin={togglePin}
           onDownloadVideo={downloadVideo}
           onSetTransferVideoId={setTransferVideoId}
+          hasMore={hasMore}
+          loadingMore={loadingMore}
+          onLoadMore={loadMore}
         />
       </div>
 
@@ -495,7 +535,7 @@ export function Library() {
           onTransferred={() => {
             setTransferVideoId(null);
             toast.show("Video moved");
-            fetchVideosAndLimits(searchQuery, activeFilter);
+            fetchVideosAndLimits(searchQuery, activeFilter, requestedCount);
           }}
           onCancel={() => setTransferVideoId(null)}
         />

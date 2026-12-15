@@ -61,6 +61,11 @@ func (s *spaFileServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		r.URL.Path = "/"
 	}
 
+	// Vite puts a content hash in these names, so a new build never reuses one.
+	if strings.HasPrefix(r.URL.Path, "/assets/") {
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	}
+
 	if r.URL.Path == "/" && s.rewritesIndex() {
 		s.serveIndexWithStatus(w, r, http.StatusOK)
 		return

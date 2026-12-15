@@ -295,6 +295,20 @@ describe("PlaylistDetail", () => {
     });
   });
 
+  it("searches the whole library when adding videos", async () => {
+    const user = userEvent.setup();
+    mockApiFetch.mockResolvedValueOnce(mockPlaylist);
+    renderDetail();
+    await screen.findByRole("button", { name: "Add Videos" });
+
+    const old = { id: "v99", title: "Old Keynote", duration: 60, shareToken: "tok99", status: "ready", createdAt: "2025-01-01T00:00:00Z" };
+    mockApiFetch.mockImplementation(async (url: string) => (url === "/api/videos?q=old+key" ? [old] : []));
+    await user.click(screen.getByRole("button", { name: "Add Videos" }));
+    await user.type(screen.getByPlaceholderText("Search videos..."), "old key");
+
+    expect(await screen.findByText("Old Keynote")).toBeInTheDocument();
+  });
+
   it("shows confirm dialog before deleting playlist", async () => {
     const user = userEvent.setup();
     mockApiFetch.mockResolvedValueOnce(mockPlaylist);

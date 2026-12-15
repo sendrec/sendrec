@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { apiFetch } from "../../api/client";
 import { formatDuration } from "../../utils/format";
@@ -78,16 +78,32 @@ export function PlaylistVideos({
     });
   }
 
-  async function openAddVideos() {
+  // The server returns only the newest videos, so it does the searching too.
+  useEffect(() => {
+    if (!showAddVideos) return;
+    let current = true;
+    const query = videoSearch.trim();
+    const timer = setTimeout(async () => {
+      let found: LibraryVideo[] | undefined;
+      try {
+        found = await apiFetch<LibraryVideo[]>(
+          query ? `/api/videos?${new URLSearchParams({ q: query })}` : "/api/videos",
+        );
+      } catch {
+        found = [];
+      }
+      if (current) setLibraryVideos(found ?? []);
+    }, query ? 300 : 0);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, [showAddVideos, videoSearch]);
+
+  function openAddVideos() {
     setShowAddVideos(true);
     setSelectedVideoIds(new Set());
     setVideoSearch("");
-    try {
-      const fetchedVideos = await apiFetch<LibraryVideo[]>("/api/videos");
-      setLibraryVideos(fetchedVideos ?? []);
-    } catch {
-      setLibraryVideos([]);
-    }
   }
 
   async function addSelectedVideos() {
@@ -119,13 +135,9 @@ export function PlaylistVideos({
   }
 
   const existingVideoIds = new Set(videos.map((v) => v.id));
-  const availableVideos = libraryVideos
-    .filter((v) => !existingVideoIds.has(v.id) && v.status === "ready")
-    .filter(
-      (v) =>
-        !videoSearch ||
-        v.title.toLowerCase().includes(videoSearch.toLowerCase()),
-    );
+  const availableVideos = libraryVideos.filter(
+    (v) => !existingVideoIds.has(v.id) && v.status === "ready",
+  );
 
   return (
     <>

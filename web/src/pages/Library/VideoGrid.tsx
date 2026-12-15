@@ -33,6 +33,9 @@ interface VideoGridProps {
   onTogglePin: (id: string) => void;
   onDownloadVideo: (id: string) => void;
   onSetTransferVideoId: (id: string) => void;
+  hasMore: boolean;
+  loadingMore: boolean;
+  onLoadMore: () => void;
 }
 
 export function VideoGrid({
@@ -64,6 +67,9 @@ export function VideoGrid({
   onTogglePin,
   onDownloadVideo,
   onSetTransferVideoId,
+  hasMore,
+  loadingMore,
+  onLoadMore,
 }: VideoGridProps) {
   return (
     <div className="library-main">
@@ -344,6 +350,14 @@ export function VideoGrid({
           </div>
         ))}
       </div>
+
+      {hasMore && (
+        <div style={{ textAlign: "center", marginTop: 24 }}>
+          <button onClick={onLoadMore} disabled={loadingMore} className="detail-btn">
+            {loadingMore ? "Loading..." : "Load more"}
+          </button>
+        </div>
+      )}
     </div>
   );
 }

@@ -487,6 +487,7 @@ func (s *Server) routes() {
 
 				// Read-only routes (viewer allowed)
 				r.Get("/limits", s.videoHandler.Limits)
+				r.Get("/{id}", s.videoHandler.Get)
 				r.Get("/{id}/download", s.videoHandler.Download)
 				r.Get("/{id}/comments", s.videoHandler.ListOwnerComments)
 				r.Get("/{id}/analytics", s.videoHandler.Analytics)
