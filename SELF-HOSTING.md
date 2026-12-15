@@ -661,6 +661,8 @@ docker compose up -d sendrec
 
 Database migrations run automatically on startup — no manual steps needed. The app checks for pending migrations and applies them before accepting requests.
 
+Migration 75 enforces each new video's transcription preference even while older instances are still running. Keep this migration applied to retain that protection. Route manual transcription requests for opted-out videos to an instance that supports the account setting. Earlier versions use the same queue operation for manual and automatic requests.
+
 To pin a specific version instead of `latest`:
 
 ```yaml
