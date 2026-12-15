@@ -2,11 +2,15 @@ package video
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/sendrec/sendrec/internal/auth"
 	"github.com/sendrec/sendrec/internal/httputil"
@@ -65,29 +69,93 @@ func (h *Handler) DeleteAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !h.cancelSubscriptions(w, r, &userID, ownOrgs) {
+		return
+	}
+	if err := h.purge(ctx, &userID, ownOrgs); err != nil {
+		slog.Error("delete-account: failed to delete", "user_id", userID, "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "failed to delete account; please try again")
+		return
+	}
+
+	slog.Info("delete-account: account deleted", "user_id", userID, "workspaces", len(ownOrgs))
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// DeleteWorkspace permanently deletes a workspace with every member's videos
+// in it, in the same order as DeleteAccount and for the same reasons. The
+// members keep their accounts and personal videos.
+func (h *Handler) DeleteWorkspace(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	userID := auth.UserIDFromContext(ctx)
+	orgID := chi.URLParam(r, "orgId")
+
+	var role string
+	err := h.db.QueryRow(ctx,
+		`SELECT role FROM organization_members WHERE organization_id = $1 AND user_id = $2`,
+		orgID, userID,
+	).Scan(&role)
+	if errors.Is(err, pgx.ErrNoRows) {
+		httputil.WriteError(w, http.StatusNotFound, "organization not found")
+		return
+	}
+	if err != nil {
+		httputil.WriteError(w, http.StatusInternalServerError, "failed to verify membership")
+		return
+	}
+	if role != "owner" {
+		httputil.WriteError(w, http.StatusForbidden, "only owners can delete the organization")
+		return
+	}
+
+	orgs := []string{orgID}
+	if !h.cancelSubscriptions(w, r, nil, orgs) {
+		return
+	}
+	if err := h.purge(ctx, nil, orgs); err != nil {
+		slog.Error("delete-workspace: failed to delete", "org_id", orgID, "user_id", userID, "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "failed to delete organization; please try again")
+		return
+	}
+
+	slog.Info("delete-workspace: workspace deleted", "org_id", orgID, "user_id", userID)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// cancelSubscriptions cancels the subscriptions of the user, if any, and the
+// workspaces. It writes the error response and returns false when one cannot
+// be canceled.
+func (h *Handler) cancelSubscriptions(w http.ResponseWriter, r *http.Request, userID *string, orgIDs []string) bool {
+	ctx := r.Context()
 	subscriptions, err := h.queryStrings(ctx,
 		`SELECT creem_subscription_id FROM users WHERE id = $1 AND creem_subscription_id IS NOT NULL
 		 UNION ALL
 		 SELECT creem_subscription_id FROM organizations WHERE id = ANY($2::uuid[]) AND creem_subscription_id IS NOT NULL`,
-		userID, ownOrgs)
+		userID, orgIDs)
 	if err != nil {
-		slog.Error("delete-account: failed to list subscriptions", "user_id", userID, "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "failed to delete account")
-		return
+		slog.Error("delete: failed to list subscriptions", "org_ids", orgIDs, "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "failed to check subscriptions; nothing was deleted")
+		return false
 	}
 	if len(subscriptions) > 0 && h.subscriptionCanceler == nil {
-		slog.Error("delete-account: subscription to cancel but billing is not configured", "user_id", userID)
+		slog.Error("delete: subscription to cancel but billing is not configured", "subscription_ids", subscriptions)
 		httputil.WriteError(w, http.StatusInternalServerError, "your subscription could not be canceled; nothing was deleted")
-		return
+		return false
 	}
 	for _, id := range subscriptions {
 		if err := h.subscriptionCanceler.CancelSubscription(ctx, id); err != nil {
-			slog.Error("delete-account: failed to cancel subscription", "user_id", userID, "subscription_id", id, "error", err)
+			slog.Error("delete: failed to cancel subscription", "subscription_id", id, "error", err)
 			httputil.WriteError(w, http.StatusBadGateway, "your subscription could not be canceled; nothing was deleted. Please try again")
-			return
+			return false
 		}
 	}
 
+	return true
+}
+
+// purge deletes everything the workspaces hold and, unless userID is nil,
+// everything the user owns and the user. It finishes even if the client leaves.
+func (h *Handler) purge(ctx context.Context, userID *string, orgIDs []string) error {
 	purgeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
 	defer cancel()
 
@@ -120,11 +188,9 @@ func (h *Handler) DeleteAccount(w http.ResponseWriter, r *http.Request) {
 		     ON CONFLICT (key) DO UPDATE SET delete_after = GREATEST(retired_objects.delete_after, EXCLUDED.delete_after)
 		 )
 		 SELECT k FROM collected`,
-		userID, ownOrgs)
+		userID, orgIDs)
 	if err != nil {
-		slog.Error("delete-account: failed to fence videos and schedule the final purge", "user_id", userID, "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "failed to delete account")
-		return
+		return fmt.Errorf("fence videos and schedule the final purge: %w", err)
 	}
 
 	// Logos are shared: a workspace's branding and every video in it name the
@@ -141,22 +207,20 @@ func (h *Handler) DeleteAccount(w http.ResponseWriter, r *http.Request) {
 		     SELECT 1 FROM user_branding b
 		     WHERE b.logo_key = k
 		       AND ((b.user_id = $2 AND b.organization_id IS NULL) OR b.organization_id = ANY($3::uuid[])) IS NOT TRUE)`,
-		keys, userID, ownOrgs)
+		keys, userID, orgIDs)
 	if err != nil {
-		slog.Error("delete-account: failed to check shared files", "user_id", userID, "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "failed to delete account")
-		return
+		return fmt.Errorf("check shared files: %w", err)
 	}
-	// The account is deleted as the user asked even when an object will not
+	// Everything else is deleted as the user asked even when an object will not
 	// go; the record above retries it.
 	for _, key := range deletable {
 		if err := deleteWithRetry(purgeCtx, h.storage, key, 3); err != nil {
-			slog.Error("delete-account: failed to delete object, leaving it to the sweep", "user_id", userID, "key", key, "error", err)
+			slog.Error("delete: failed to delete object, leaving it to the sweep", "key", key, "error", err)
 		}
 	}
 
 	videos := `SELECT id FROM videos WHERE user_id = $1 OR organization_id = ANY($2::uuid[])`
-	both := []any{userID, ownOrgs}
+	both := []any{userID, orgIDs}
 	for _, step := range []struct {
 		sql  string
 		args []any
@@ -168,18 +232,15 @@ func (h *Handler) DeleteAccount(w http.ResponseWriter, r *http.Request) {
 		{`DELETE FROM videos WHERE user_id = $1 OR organization_id = ANY($2::uuid[])`, both},
 		{`DELETE FROM notification_preferences WHERE user_id = $1`, []any{userID}},
 		{`DELETE FROM organization_invites WHERE invited_by = $1`, []any{userID}},
-		{`DELETE FROM organizations WHERE id = ANY($1::uuid[])`, []any{ownOrgs}},
+		{`DELETE FROM organizations WHERE id = ANY($1::uuid[])`, []any{orgIDs}},
 		{`DELETE FROM users WHERE id = $1`, []any{userID}},
 	} {
 		if _, err := h.db.Exec(purgeCtx, step.sql, step.args...); err != nil {
-			slog.Error("delete-account: failed to delete rows", "user_id", userID, "statement", step.sql, "error", err)
-			httputil.WriteError(w, http.StatusInternalServerError, "failed to delete account; please try again")
-			return
+			return fmt.Errorf("%s: %w", step.sql, err)
 		}
 	}
 
-	slog.Info("delete-account: account deleted", "user_id", userID, "videos_objects", len(keys), "workspaces", len(ownOrgs), "subscriptions", len(subscriptions))
-	w.WriteHeader(http.StatusNoContent)
+	return nil
 }
 
 func (h *Handler) queryStrings(ctx context.Context, sql string, args ...any) ([]string, error) {

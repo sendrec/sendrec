@@ -317,21 +317,13 @@ func TestBatchSetTags_Success(t *testing.T) {
 		WillReturnRows(pgxmock.NewRows([]string{"count"}).AddRow(2))
 
 	// Verify all videos belong to user
-	mock.ExpectQuery(`SELECT COUNT\(\*\) FROM videos WHERE id = ANY\(\$1\) AND user_id = \$2 AND status != 'deleted'`).
+	mock.ExpectQuery(`SELECT id::text FROM videos WHERE id = ANY\(\$1\) AND user_id = \$2 AND status != 'deleted'`).
 		WithArgs(videoIDs, testUserID).
-		WillReturnRows(pgxmock.NewRows([]string{"count"}).AddRow(2))
+		WillReturnRows(pgxmock.NewRows([]string{"id"}).AddRow("video-1").AddRow("video-2"))
 
-	// For each video: delete existing tags, insert new ones
-	for _, vid := range videoIDs {
-		mock.ExpectExec(`DELETE FROM video_tags WHERE video_id = \$1`).
-			WithArgs(vid).
-			WillReturnResult(pgxmock.NewResult("DELETE", 0))
-		for _, tid := range tagIDs {
-			mock.ExpectExec(`INSERT INTO video_tags \(video_id, tag_id\) VALUES \(\$1, \$2\)`).
-				WithArgs(vid, tid).
-				WillReturnResult(pgxmock.NewResult("INSERT", 1))
-		}
-	}
+	mock.ExpectExec(`INSERT INTO video_tags`).
+		WithArgs(videoIDs, tagIDs).
+		WillReturnResult(pgxmock.NewResult("INSERT", 4))
 
 	body, _ := json.Marshal(batchTagsRequest{VideoIDs: videoIDs, TagIDs: tagIDs})
 
@@ -403,16 +395,13 @@ func TestBatchSetTags_EmptyTagsClearsAll(t *testing.T) {
 	videoIDs := []string{"video-1", "video-2"}
 
 	// Verify all videos belong to user
-	mock.ExpectQuery(`SELECT COUNT\(\*\) FROM videos WHERE id = ANY\(\$1\) AND user_id = \$2 AND status != 'deleted'`).
+	mock.ExpectQuery(`SELECT id::text FROM videos WHERE id = ANY\(\$1\) AND user_id = \$2 AND status != 'deleted'`).
 		WithArgs(videoIDs, testUserID).
-		WillReturnRows(pgxmock.NewRows([]string{"count"}).AddRow(2))
+		WillReturnRows(pgxmock.NewRows([]string{"id"}).AddRow("video-1").AddRow("video-2"))
 
-	// For each video: delete existing tags only (no inserts)
-	for _, vid := range videoIDs {
-		mock.ExpectExec(`DELETE FROM video_tags WHERE video_id = \$1`).
-			WithArgs(vid).
-			WillReturnResult(pgxmock.NewResult("DELETE", 2))
-	}
+	mock.ExpectExec(`DELETE FROM video_tags`).
+		WithArgs(videoIDs, []string{}).
+		WillReturnResult(pgxmock.NewResult("INSERT", 0))
 
 	body, _ := json.Marshal(batchTagsRequest{VideoIDs: videoIDs, TagIDs: []string{}})
 

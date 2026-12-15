@@ -183,7 +183,7 @@ func New(cfg Config) *Server {
 		if cfg.CreemAPIKey != "" {
 			creemClient := billing.New(cfg.CreemAPIKey, "")
 			if s.videoHandler != nil {
-				// Deleting an account cancels its subscriptions first.
+				// Deleting an account or workspace cancels its subscriptions first.
 				s.videoHandler.SetSubscriptionCanceler(creemClient)
 				s.videoHandler.SetBillingEnabled(true)
 			}
@@ -400,7 +400,9 @@ func (s *Server) routes() {
 			r.Route("/{orgId}", func(r chi.Router) {
 				r.Get("/", s.orgHandler.Get)
 				r.Patch("/", s.orgHandler.Update)
-				r.Delete("/", s.orgHandler.Delete)
+				if s.videoHandler != nil {
+					r.Delete("/", s.videoHandler.DeleteWorkspace)
+				}
 				r.Get("/members", s.orgHandler.ListMembers)
 				r.Delete("/members/{userId}", s.orgHandler.RemoveMember)
 				r.Patch("/members/{userId}", s.orgHandler.UpdateMemberRole)

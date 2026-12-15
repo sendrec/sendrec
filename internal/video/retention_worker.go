@@ -98,8 +98,9 @@ func processRetentionWarnings(ctx context.Context, db database.DBTX, sender Rete
 
 func processRetentionDeletions(ctx context.Context, db database.DBTX) {
 	rows, err := db.Query(ctx,
-		// Re-checks retention is still on: a warning sent under an old
-		// setting does not license a deletion after the owner turned it off.
+		// Re-checks the current setting: a warning sent under an old one does
+		// not license a deletion after the owner turned retention off or
+		// raised the period.
 		`SELECT v.id FROM videos v
 		 JOIN users u ON u.id = v.user_id
 		 LEFT JOIN organizations o ON o.id = v.organization_id
@@ -108,6 +109,7 @@ func processRetentionDeletions(ctx context.Context, db database.DBTX) {
 		   AND v.status = 'ready'
 		   AND v.pinned = false
 		   AND COALESCE(o.retention_days, u.retention_days) > 0
+		   AND v.created_at < now() - make_interval(days => COALESCE(o.retention_days, u.retention_days))
 		 LIMIT 100`)
 	if err != nil {
 		slog.Error("retention-worker: deletions query failed", "error", err)
@@ -151,23 +153,26 @@ func processRetentionDeletions(ctx context.Context, db database.DBTX) {
 	slog.Info("retention-worker: soft-deleted expired videos", "count", result.RowsAffected())
 }
 
-// clearCancelledRetentionWarnings voids the warning on videos whose retention
-// has since been turned off. A warning announces one retention period; kept
-// past a switch-off, it let retention, once back on, delete the video at once
-// with no new notice.
+// clearCancelledRetentionWarnings voids the warning on videos that would not be
+// warned about under the current setting, because retention was turned off or
+// its period raised. A warning announces one retention period; kept past a
+// change, it let retention delete the video later with no new notice.
 func clearCancelledRetentionWarnings(ctx context.Context, db database.DBTX) {
 	tag, err := db.Exec(ctx,
 		`UPDATE videos v SET retention_warned_at = NULL
-		 WHERE v.retention_warned_at IS NOT NULL
-		   AND COALESCE(
-		         (SELECT o.retention_days FROM organizations o WHERE o.id = v.organization_id),
-		         (SELECT u.retention_days FROM users u WHERE u.id = v.user_id)) = 0`)
+		 FROM videos w
+		 JOIN users u ON u.id = w.user_id
+		 LEFT JOIN organizations o ON o.id = w.organization_id
+		 WHERE w.id = v.id
+		   AND v.retention_warned_at IS NOT NULL
+		   AND (COALESCE(o.retention_days, u.retention_days) = 0
+		        OR v.created_at >= now() - make_interval(days => COALESCE(o.retention_days, u.retention_days) - 7))`)
 	if err != nil {
 		slog.Error("retention-worker: clearing cancelled warnings failed", "error", err)
 		return
 	}
 	if n := tag.RowsAffected(); n > 0 {
-		slog.Info("retention-worker: cleared warnings for videos no longer under retention", "count", n)
+		slog.Info("retention-worker: cleared warnings that no longer apply", "count", n)
 	}
 }
 
