@@ -192,7 +192,7 @@ func (m *mockCommentNotifier) waitCalled(d time.Duration) bool {
 // --- PostWatchComment Tests ---
 
 func commentVideoRows() *pgxmock.Rows {
-	return pgxmock.NewRows([]string{"id", "user_id", "comment_mode", "share_expires_at", "share_password"})
+	return pgxmock.NewRows([]string{"id", "user_id", "comment_mode", "share_expires_at", "share_password", "email_gate_enabled"})
 }
 
 func TestPostWatchComment_NullShareExpiresAt_DoesNotReturn404(t *testing.T) {
@@ -209,9 +209,9 @@ func TestPostWatchComment_NullShareExpiresAt_DoesNotReturn404(t *testing.T) {
 	videoID := "video-123"
 	ownerID := "owner-user-1"
 
-	mock.ExpectQuery(`SELECT v\.id, v\.user_id, v\.comment_mode, v\.share_expires_at, v\.share_password FROM videos v WHERE v\.share_token = \$1 AND v\.status IN \('ready', 'processing'\)`).
+	mock.ExpectQuery(`SELECT v\.id, v\.user_id, v\.comment_mode, v\.share_expires_at, v\.share_password, v\.email_gate_enabled FROM videos v WHERE v\.share_token = \$1 AND v\.status IN \('ready', 'processing'\)`).
 		WithArgs(shareToken).
-		WillReturnRows(commentVideoRows().AddRow(videoID, ownerID, "anonymous", (*time.Time)(nil), (*string)(nil)))
+		WillReturnRows(commentVideoRows().AddRow(videoID, ownerID, "anonymous", (*time.Time)(nil), (*string)(nil), false))
 
 	mock.ExpectQuery(`INSERT INTO video_comments`).
 		WithArgs(videoID, (*string)(nil), "Someone", "", "Great video!", false, (*float64)(nil)).
@@ -250,9 +250,9 @@ func TestListWatchComments_NullShareExpiresAt_DoesNotReturn404(t *testing.T) {
 	videoID := "video-123"
 	ownerID := "owner-user-1"
 
-	mock.ExpectQuery(`SELECT v\.id, v\.user_id, v\.comment_mode, v\.share_expires_at, v\.share_password FROM videos v WHERE v\.share_token = \$1 AND v\.status IN \('ready', 'processing'\)`).
+	mock.ExpectQuery(`SELECT v\.id, v\.user_id, v\.comment_mode, v\.share_expires_at, v\.share_password, v\.email_gate_enabled FROM videos v WHERE v\.share_token = \$1 AND v\.status IN \('ready', 'processing'\)`).
 		WithArgs(shareToken).
-		WillReturnRows(commentVideoRows().AddRow(videoID, ownerID, "anonymous", (*time.Time)(nil), (*string)(nil)))
+		WillReturnRows(commentVideoRows().AddRow(videoID, ownerID, "anonymous", (*time.Time)(nil), (*string)(nil), false))
 
 	mock.ExpectQuery(`SELECT c\.id, c\.user_id, c\.author_name, c\.body, c\.is_private, c\.created_at, c\.video_timestamp_seconds`).
 		WithArgs(videoID).
@@ -291,9 +291,9 @@ func TestPostWatchComment_AnonymousMode_Success(t *testing.T) {
 	ownerID := "owner-user-1"
 	expiresAt := time.Now().Add(24 * time.Hour)
 
-	mock.ExpectQuery(`SELECT v\.id, v\.user_id, v\.comment_mode, v\.share_expires_at, v\.share_password FROM videos v WHERE v\.share_token = \$1 AND v\.status IN \('ready', 'processing'\)`).
+	mock.ExpectQuery(`SELECT v\.id, v\.user_id, v\.comment_mode, v\.share_expires_at, v\.share_password, v\.email_gate_enabled FROM videos v WHERE v\.share_token = \$1 AND v\.status IN \('ready', 'processing'\)`).
 		WithArgs(shareToken).
-		WillReturnRows(commentVideoRows().AddRow(videoID, ownerID, "anonymous", &expiresAt, (*string)(nil)))
+		WillReturnRows(commentVideoRows().AddRow(videoID, ownerID, "anonymous", &expiresAt, (*string)(nil), false))
 
 	mock.ExpectQuery(`INSERT INTO video_comments`).
 		WithArgs(videoID, (*string)(nil), "Someone", "", "Great video!", false, (*float64)(nil)).
@@ -356,9 +356,9 @@ func TestPostWatchComment_DisabledMode_Returns403(t *testing.T) {
 	shareToken := "abc123defghi"
 	expiresAt := time.Now().Add(24 * time.Hour)
 
-	mock.ExpectQuery(`SELECT v\.id, v\.user_id, v\.comment_mode, v\.share_expires_at, v\.share_password FROM videos v WHERE v\.share_token = \$1 AND v\.status IN \('ready', 'processing'\)`).
+	mock.ExpectQuery(`SELECT v\.id, v\.user_id, v\.comment_mode, v\.share_expires_at, v\.share_password, v\.email_gate_enabled FROM videos v WHERE v\.share_token = \$1 AND v\.status IN \('ready', 'processing'\)`).
 		WithArgs(shareToken).
-		WillReturnRows(commentVideoRows().AddRow("video-123", "owner-1", "disabled", &expiresAt, (*string)(nil)))
+		WillReturnRows(commentVideoRows().AddRow("video-123", "owner-1", "disabled", &expiresAt, (*string)(nil), false))
 
 	body, _ := json.Marshal(postCommentRequest{Body: "Hello"})
 
@@ -392,9 +392,9 @@ func TestPostWatchComment_NameRequired_MissingName_Returns400(t *testing.T) {
 	shareToken := "abc123defghi"
 	expiresAt := time.Now().Add(24 * time.Hour)
 
-	mock.ExpectQuery(`SELECT v\.id, v\.user_id, v\.comment_mode, v\.share_expires_at, v\.share_password FROM videos v WHERE v\.share_token = \$1 AND v\.status IN \('ready', 'processing'\)`).
+	mock.ExpectQuery(`SELECT v\.id, v\.user_id, v\.comment_mode, v\.share_expires_at, v\.share_password, v\.email_gate_enabled FROM videos v WHERE v\.share_token = \$1 AND v\.status IN \('ready', 'processing'\)`).
 		WithArgs(shareToken).
-		WillReturnRows(commentVideoRows().AddRow("video-123", "owner-1", "name_required", &expiresAt, (*string)(nil)))
+		WillReturnRows(commentVideoRows().AddRow("video-123", "owner-1", "name_required", &expiresAt, (*string)(nil), false))
 
 	body, _ := json.Marshal(postCommentRequest{Body: "Hello"})
 
@@ -424,9 +424,9 @@ func TestPostWatchComment_NameEmailRequired_MissingEmail_Returns400(t *testing.T
 	shareToken := "abc123defghi"
 	expiresAt := time.Now().Add(24 * time.Hour)
 
-	mock.ExpectQuery(`SELECT v\.id, v\.user_id, v\.comment_mode, v\.share_expires_at, v\.share_password FROM videos v WHERE v\.share_token = \$1 AND v\.status IN \('ready', 'processing'\)`).
+	mock.ExpectQuery(`SELECT v\.id, v\.user_id, v\.comment_mode, v\.share_expires_at, v\.share_password, v\.email_gate_enabled FROM videos v WHERE v\.share_token = \$1 AND v\.status IN \('ready', 'processing'\)`).
 		WithArgs(shareToken).
-		WillReturnRows(commentVideoRows().AddRow("video-123", "owner-1", "name_email_required", &expiresAt, (*string)(nil)))
+		WillReturnRows(commentVideoRows().AddRow("video-123", "owner-1", "name_email_required", &expiresAt, (*string)(nil), false))
 
 	body, _ := json.Marshal(postCommentRequest{AuthorName: "Alex", Body: "Hello"})
 
@@ -457,9 +457,9 @@ func TestPostWatchComment_NameRequired_ReactionAllowsAnonymous(t *testing.T) {
 	videoID := "video-123"
 	expiresAt := time.Now().Add(24 * time.Hour)
 
-	mock.ExpectQuery(`SELECT v\.id, v\.user_id, v\.comment_mode, v\.share_expires_at, v\.share_password FROM videos v WHERE v\.share_token = \$1 AND v\.status IN \('ready', 'processing'\)`).
+	mock.ExpectQuery(`SELECT v\.id, v\.user_id, v\.comment_mode, v\.share_expires_at, v\.share_password, v\.email_gate_enabled FROM videos v WHERE v\.share_token = \$1 AND v\.status IN \('ready', 'processing'\)`).
 		WithArgs(shareToken).
-		WillReturnRows(commentVideoRows().AddRow(videoID, "owner-1", "name_required", &expiresAt, (*string)(nil)))
+		WillReturnRows(commentVideoRows().AddRow(videoID, "owner-1", "name_required", &expiresAt, (*string)(nil), false))
 
 	mock.ExpectQuery(`INSERT INTO video_comments`).
 		WithArgs(videoID, (*string)(nil), "", "", "👍", false, (*float64)(nil)).
@@ -494,9 +494,9 @@ func TestPostWatchComment_NameEmailRequired_ReactionAllowsAnonymous(t *testing.T
 	videoID := "video-123"
 	expiresAt := time.Now().Add(24 * time.Hour)
 
-	mock.ExpectQuery(`SELECT v\.id, v\.user_id, v\.comment_mode, v\.share_expires_at, v\.share_password FROM videos v WHERE v\.share_token = \$1 AND v\.status IN \('ready', 'processing'\)`).
+	mock.ExpectQuery(`SELECT v\.id, v\.user_id, v\.comment_mode, v\.share_expires_at, v\.share_password, v\.email_gate_enabled FROM videos v WHERE v\.share_token = \$1 AND v\.status IN \('ready', 'processing'\)`).
 		WithArgs(shareToken).
-		WillReturnRows(commentVideoRows().AddRow(videoID, "owner-1", "name_email_required", &expiresAt, (*string)(nil)))
+		WillReturnRows(commentVideoRows().AddRow(videoID, "owner-1", "name_email_required", &expiresAt, (*string)(nil), false))
 
 	mock.ExpectQuery(`INSERT INTO video_comments`).
 		WithArgs(videoID, (*string)(nil), "", "", "🎉", false, (*float64)(nil)).
@@ -530,9 +530,9 @@ func TestPostWatchComment_NameRequired_NonQuickReactionEmojiStillRequiresName(t 
 	shareToken := "abc123defghi"
 	expiresAt := time.Now().Add(24 * time.Hour)
 
-	mock.ExpectQuery(`SELECT v\.id, v\.user_id, v\.comment_mode, v\.share_expires_at, v\.share_password FROM videos v WHERE v\.share_token = \$1 AND v\.status IN \('ready', 'processing'\)`).
+	mock.ExpectQuery(`SELECT v\.id, v\.user_id, v\.comment_mode, v\.share_expires_at, v\.share_password, v\.email_gate_enabled FROM videos v WHERE v\.share_token = \$1 AND v\.status IN \('ready', 'processing'\)`).
 		WithArgs(shareToken).
-		WillReturnRows(commentVideoRows().AddRow("video-123", "owner-1", "name_required", &expiresAt, (*string)(nil)))
+		WillReturnRows(commentVideoRows().AddRow("video-123", "owner-1", "name_required", &expiresAt, (*string)(nil), false))
 
 	body, _ := json.Marshal(postCommentRequest{Body: "🔥"})
 
@@ -566,9 +566,9 @@ func TestPostWatchComment_QuickReaction_DoesNotSendCommentNotification(t *testin
 	ownerID := "owner-user-1"
 	expiresAt := time.Now().Add(24 * time.Hour)
 
-	mock.ExpectQuery(`SELECT v\.id, v\.user_id, v\.comment_mode, v\.share_expires_at, v\.share_password FROM videos v WHERE v\.share_token = \$1 AND v\.status IN \('ready', 'processing'\)`).
+	mock.ExpectQuery(`SELECT v\.id, v\.user_id, v\.comment_mode, v\.share_expires_at, v\.share_password, v\.email_gate_enabled FROM videos v WHERE v\.share_token = \$1 AND v\.status IN \('ready', 'processing'\)`).
 		WithArgs(shareToken).
-		WillReturnRows(commentVideoRows().AddRow(videoID, ownerID, "anonymous", &expiresAt, (*string)(nil)))
+		WillReturnRows(commentVideoRows().AddRow(videoID, ownerID, "anonymous", &expiresAt, (*string)(nil), false))
 
 	mock.ExpectQuery(`INSERT INTO video_comments`).
 		WithArgs(videoID, (*string)(nil), "", "", "🎉", false, (*float64)(nil)).
@@ -611,9 +611,9 @@ func TestPostWatchComment_NotificationModeViewsOnly_DoesNotSendCommentNotificati
 	ownerID := "owner-user-1"
 	expiresAt := time.Now().Add(24 * time.Hour)
 
-	mock.ExpectQuery(`SELECT v\.id, v\.user_id, v\.comment_mode, v\.share_expires_at, v\.share_password FROM videos v WHERE v\.share_token = \$1 AND v\.status IN \('ready', 'processing'\)`).
+	mock.ExpectQuery(`SELECT v\.id, v\.user_id, v\.comment_mode, v\.share_expires_at, v\.share_password, v\.email_gate_enabled FROM videos v WHERE v\.share_token = \$1 AND v\.status IN \('ready', 'processing'\)`).
 		WithArgs(shareToken).
-		WillReturnRows(commentVideoRows().AddRow(videoID, ownerID, "anonymous", &expiresAt, (*string)(nil)))
+		WillReturnRows(commentVideoRows().AddRow(videoID, ownerID, "anonymous", &expiresAt, (*string)(nil), false))
 
 	mock.ExpectQuery(`INSERT INTO video_comments`).
 		WithArgs(videoID, (*string)(nil), "Someone", "", "Great video!", false, (*float64)(nil)).
@@ -666,9 +666,9 @@ func TestPostWatchComment_NotificationModeCommentsOnly_SendsCommentNotification(
 	ownerID := "owner-user-1"
 	expiresAt := time.Now().Add(24 * time.Hour)
 
-	mock.ExpectQuery(`SELECT v\.id, v\.user_id, v\.comment_mode, v\.share_expires_at, v\.share_password FROM videos v WHERE v\.share_token = \$1 AND v\.status IN \('ready', 'processing'\)`).
+	mock.ExpectQuery(`SELECT v\.id, v\.user_id, v\.comment_mode, v\.share_expires_at, v\.share_password, v\.email_gate_enabled FROM videos v WHERE v\.share_token = \$1 AND v\.status IN \('ready', 'processing'\)`).
 		WithArgs(shareToken).
-		WillReturnRows(commentVideoRows().AddRow(videoID, ownerID, "anonymous", &expiresAt, (*string)(nil)))
+		WillReturnRows(commentVideoRows().AddRow(videoID, ownerID, "anonymous", &expiresAt, (*string)(nil), false))
 
 	mock.ExpectQuery(`INSERT INTO video_comments`).
 		WithArgs(videoID, (*string)(nil), "Someone", "", "Great video!", false, (*float64)(nil)).
@@ -721,9 +721,9 @@ func TestPostWatchComment_EmptyBody_Returns400(t *testing.T) {
 	shareToken := "abc123defghi"
 	expiresAt := time.Now().Add(24 * time.Hour)
 
-	mock.ExpectQuery(`SELECT v\.id, v\.user_id, v\.comment_mode, v\.share_expires_at, v\.share_password FROM videos v WHERE v\.share_token = \$1 AND v\.status IN \('ready', 'processing'\)`).
+	mock.ExpectQuery(`SELECT v\.id, v\.user_id, v\.comment_mode, v\.share_expires_at, v\.share_password, v\.email_gate_enabled FROM videos v WHERE v\.share_token = \$1 AND v\.status IN \('ready', 'processing'\)`).
 		WithArgs(shareToken).
-		WillReturnRows(commentVideoRows().AddRow("video-123", "owner-1", "anonymous", &expiresAt, (*string)(nil)))
+		WillReturnRows(commentVideoRows().AddRow("video-123", "owner-1", "anonymous", &expiresAt, (*string)(nil), false))
 
 	body, _ := json.Marshal(postCommentRequest{Body: ""})
 
@@ -753,9 +753,9 @@ func TestPostWatchComment_NameTooLong_Returns400(t *testing.T) {
 	shareToken := "abc123defghi"
 	expiresAt := time.Now().Add(24 * time.Hour)
 
-	mock.ExpectQuery(`SELECT v\.id, v\.user_id, v\.comment_mode, v\.share_expires_at, v\.share_password FROM videos v WHERE v\.share_token = \$1 AND v\.status IN \('ready', 'processing'\)`).
+	mock.ExpectQuery(`SELECT v\.id, v\.user_id, v\.comment_mode, v\.share_expires_at, v\.share_password, v\.email_gate_enabled FROM videos v WHERE v\.share_token = \$1 AND v\.status IN \('ready', 'processing'\)`).
 		WithArgs(shareToken).
-		WillReturnRows(commentVideoRows().AddRow("video-123", "owner-1", "name_required", &expiresAt, (*string)(nil)))
+		WillReturnRows(commentVideoRows().AddRow("video-123", "owner-1", "name_required", &expiresAt, (*string)(nil), false))
 
 	body, _ := json.Marshal(postCommentRequest{
 		AuthorName: strings.Repeat("a", 201),
@@ -797,9 +797,9 @@ func TestPostWatchComment_EmailTooLong_Returns400(t *testing.T) {
 	shareToken := "abc123defghi"
 	expiresAt := time.Now().Add(24 * time.Hour)
 
-	mock.ExpectQuery(`SELECT v\.id, v\.user_id, v\.comment_mode, v\.share_expires_at, v\.share_password FROM videos v WHERE v\.share_token = \$1 AND v\.status IN \('ready', 'processing'\)`).
+	mock.ExpectQuery(`SELECT v\.id, v\.user_id, v\.comment_mode, v\.share_expires_at, v\.share_password, v\.email_gate_enabled FROM videos v WHERE v\.share_token = \$1 AND v\.status IN \('ready', 'processing'\)`).
 		WithArgs(shareToken).
-		WillReturnRows(commentVideoRows().AddRow("video-123", "owner-1", "name_email_required", &expiresAt, (*string)(nil)))
+		WillReturnRows(commentVideoRows().AddRow("video-123", "owner-1", "name_email_required", &expiresAt, (*string)(nil), false))
 
 	body, _ := json.Marshal(postCommentRequest{
 		AuthorName:  "Alex",
@@ -842,9 +842,9 @@ func TestPostWatchComment_PrivateWithoutJWT_Returns401(t *testing.T) {
 	shareToken := "abc123defghi"
 	expiresAt := time.Now().Add(24 * time.Hour)
 
-	mock.ExpectQuery(`SELECT v\.id, v\.user_id, v\.comment_mode, v\.share_expires_at, v\.share_password FROM videos v WHERE v\.share_token = \$1 AND v\.status IN \('ready', 'processing'\)`).
+	mock.ExpectQuery(`SELECT v\.id, v\.user_id, v\.comment_mode, v\.share_expires_at, v\.share_password, v\.email_gate_enabled FROM videos v WHERE v\.share_token = \$1 AND v\.status IN \('ready', 'processing'\)`).
 		WithArgs(shareToken).
-		WillReturnRows(commentVideoRows().AddRow("video-123", "owner-1", "anonymous", &expiresAt, (*string)(nil)))
+		WillReturnRows(commentVideoRows().AddRow("video-123", "owner-1", "anonymous", &expiresAt, (*string)(nil), false))
 
 	body, _ := json.Marshal(postCommentRequest{Body: "Private note", IsPrivate: true})
 
@@ -874,9 +874,9 @@ func TestPostWatchComment_ExpiredVideo_Returns410(t *testing.T) {
 	shareToken := "abc123defghi"
 	expiresAt := time.Now().Add(-1 * time.Hour) // expired
 
-	mock.ExpectQuery(`SELECT v\.id, v\.user_id, v\.comment_mode, v\.share_expires_at, v\.share_password FROM videos v WHERE v\.share_token = \$1 AND v\.status IN \('ready', 'processing'\)`).
+	mock.ExpectQuery(`SELECT v\.id, v\.user_id, v\.comment_mode, v\.share_expires_at, v\.share_password, v\.email_gate_enabled FROM videos v WHERE v\.share_token = \$1 AND v\.status IN \('ready', 'processing'\)`).
 		WithArgs(shareToken).
-		WillReturnRows(commentVideoRows().AddRow("video-123", "owner-1", "anonymous", &expiresAt, (*string)(nil)))
+		WillReturnRows(commentVideoRows().AddRow("video-123", "owner-1", "anonymous", &expiresAt, (*string)(nil), false))
 
 	body, _ := json.Marshal(postCommentRequest{Body: "Hello"})
 
@@ -905,7 +905,7 @@ func TestPostWatchComment_VideoNotFound_Returns404(t *testing.T) {
 
 	shareToken := "nonexistent12"
 
-	mock.ExpectQuery(`SELECT v\.id, v\.user_id, v\.comment_mode, v\.share_expires_at, v\.share_password FROM videos v WHERE v\.share_token = \$1 AND v\.status IN \('ready', 'processing'\)`).
+	mock.ExpectQuery(`SELECT v\.id, v\.user_id, v\.comment_mode, v\.share_expires_at, v\.share_password, v\.email_gate_enabled FROM videos v WHERE v\.share_token = \$1 AND v\.status IN \('ready', 'processing'\)`).
 		WithArgs(shareToken).
 		WillReturnRows(commentVideoRows())
 
@@ -937,9 +937,9 @@ func TestPostWatchComment_BodyTooLong_Returns400(t *testing.T) {
 	shareToken := "abc123defghi"
 	expiresAt := time.Now().Add(24 * time.Hour)
 
-	mock.ExpectQuery(`SELECT v\.id, v\.user_id, v\.comment_mode, v\.share_expires_at, v\.share_password FROM videos v WHERE v\.share_token = \$1 AND v\.status IN \('ready', 'processing'\)`).
+	mock.ExpectQuery(`SELECT v\.id, v\.user_id, v\.comment_mode, v\.share_expires_at, v\.share_password, v\.email_gate_enabled FROM videos v WHERE v\.share_token = \$1 AND v\.status IN \('ready', 'processing'\)`).
 		WithArgs(shareToken).
-		WillReturnRows(commentVideoRows().AddRow("video-123", "owner-1", "anonymous", &expiresAt, (*string)(nil)))
+		WillReturnRows(commentVideoRows().AddRow("video-123", "owner-1", "anonymous", &expiresAt, (*string)(nil), false))
 
 	longBody := make([]byte, 5001)
 	for i := range longBody {
@@ -978,9 +978,9 @@ func TestPostWatchComment_WithValidTimestamp_Success(t *testing.T) {
 	expiresAt := time.Now().Add(24 * time.Hour)
 	timestamp := 83.5
 
-	mock.ExpectQuery(`SELECT v\.id, v\.user_id, v\.comment_mode, v\.share_expires_at, v\.share_password FROM videos v WHERE v\.share_token = \$1 AND v\.status IN \('ready', 'processing'\)`).
+	mock.ExpectQuery(`SELECT v\.id, v\.user_id, v\.comment_mode, v\.share_expires_at, v\.share_password, v\.email_gate_enabled FROM videos v WHERE v\.share_token = \$1 AND v\.status IN \('ready', 'processing'\)`).
 		WithArgs(shareToken).
-		WillReturnRows(commentVideoRows().AddRow(videoID, ownerID, "anonymous", &expiresAt, (*string)(nil)))
+		WillReturnRows(commentVideoRows().AddRow(videoID, ownerID, "anonymous", &expiresAt, (*string)(nil), false))
 
 	mock.ExpectQuery(`INSERT INTO video_comments`).
 		WithArgs(videoID, (*string)(nil), "Someone", "", "Great at 83.5s!", false, &timestamp).
@@ -1034,9 +1034,9 @@ func TestPostWatchComment_NegativeTimestamp_Returns400(t *testing.T) {
 	expiresAt := time.Now().Add(24 * time.Hour)
 	negativeTimestamp := -5.0
 
-	mock.ExpectQuery(`SELECT v\.id, v\.user_id, v\.comment_mode, v\.share_expires_at, v\.share_password FROM videos v WHERE v\.share_token = \$1 AND v\.status IN \('ready', 'processing'\)`).
+	mock.ExpectQuery(`SELECT v\.id, v\.user_id, v\.comment_mode, v\.share_expires_at, v\.share_password, v\.email_gate_enabled FROM videos v WHERE v\.share_token = \$1 AND v\.status IN \('ready', 'processing'\)`).
 		WithArgs(shareToken).
-		WillReturnRows(commentVideoRows().AddRow("video-123", "owner-1", "anonymous", &expiresAt, (*string)(nil)))
+		WillReturnRows(commentVideoRows().AddRow("video-123", "owner-1", "anonymous", &expiresAt, (*string)(nil), false))
 
 	body, _ := json.Marshal(postCommentRequest{
 		Body:           "Bad timestamp",
@@ -1080,9 +1080,9 @@ func TestPostWatchComment_NilTimestamp_Success(t *testing.T) {
 	ownerID := "owner-user-1"
 	expiresAt := time.Now().Add(24 * time.Hour)
 
-	mock.ExpectQuery(`SELECT v\.id, v\.user_id, v\.comment_mode, v\.share_expires_at, v\.share_password FROM videos v WHERE v\.share_token = \$1 AND v\.status IN \('ready', 'processing'\)`).
+	mock.ExpectQuery(`SELECT v\.id, v\.user_id, v\.comment_mode, v\.share_expires_at, v\.share_password, v\.email_gate_enabled FROM videos v WHERE v\.share_token = \$1 AND v\.status IN \('ready', 'processing'\)`).
 		WithArgs(shareToken).
-		WillReturnRows(commentVideoRows().AddRow(videoID, ownerID, "anonymous", &expiresAt, (*string)(nil)))
+		WillReturnRows(commentVideoRows().AddRow(videoID, ownerID, "anonymous", &expiresAt, (*string)(nil), false))
 
 	mock.ExpectQuery(`INSERT INTO video_comments`).
 		WithArgs(videoID, (*string)(nil), "", "", "No timestamp here", false, (*float64)(nil)).
@@ -1134,9 +1134,9 @@ func TestListWatchComments_IncludesTimestamp(t *testing.T) {
 	now := time.Now()
 	timestamp := 42.7
 
-	mock.ExpectQuery(`SELECT v\.id, v\.user_id, v\.comment_mode, v\.share_expires_at, v\.share_password FROM videos v WHERE v\.share_token = \$1 AND v\.status IN \('ready', 'processing'\)`).
+	mock.ExpectQuery(`SELECT v\.id, v\.user_id, v\.comment_mode, v\.share_expires_at, v\.share_password, v\.email_gate_enabled FROM videos v WHERE v\.share_token = \$1 AND v\.status IN \('ready', 'processing'\)`).
 		WithArgs(shareToken).
-		WillReturnRows(commentVideoRows().AddRow(videoID, ownerID, "anonymous", &expiresAt, (*string)(nil)))
+		WillReturnRows(commentVideoRows().AddRow(videoID, ownerID, "anonymous", &expiresAt, (*string)(nil), false))
 
 	mock.ExpectQuery(`SELECT c\.id, c\.user_id, c\.author_name, c\.body, c\.is_private, c\.created_at, c\.video_timestamp_seconds FROM video_comments c WHERE c\.video_id = \$1 AND c\.is_private = false ORDER BY c\.created_at ASC`).
 		WithArgs(videoID).
@@ -1202,9 +1202,9 @@ func TestListWatchComments_PublicOnly(t *testing.T) {
 	expiresAt := time.Now().Add(24 * time.Hour)
 	now := time.Now()
 
-	mock.ExpectQuery(`SELECT v\.id, v\.user_id, v\.comment_mode, v\.share_expires_at, v\.share_password FROM videos v WHERE v\.share_token = \$1 AND v\.status IN \('ready', 'processing'\)`).
+	mock.ExpectQuery(`SELECT v\.id, v\.user_id, v\.comment_mode, v\.share_expires_at, v\.share_password, v\.email_gate_enabled FROM videos v WHERE v\.share_token = \$1 AND v\.status IN \('ready', 'processing'\)`).
 		WithArgs(shareToken).
-		WillReturnRows(commentVideoRows().AddRow(videoID, ownerID, "anonymous", &expiresAt, (*string)(nil)))
+		WillReturnRows(commentVideoRows().AddRow(videoID, ownerID, "anonymous", &expiresAt, (*string)(nil), false))
 
 	mock.ExpectQuery(`SELECT c\.id, c\.user_id, c\.author_name, c\.body, c\.is_private, c\.created_at, c\.video_timestamp_seconds FROM video_comments c WHERE c\.video_id = \$1 AND c\.is_private = false ORDER BY c\.created_at ASC`).
 		WithArgs(videoID).
@@ -1255,9 +1255,9 @@ func TestListWatchComments_DisabledMode_ReturnsEmptyArray(t *testing.T) {
 	shareToken := "abc123defghi"
 	expiresAt := time.Now().Add(24 * time.Hour)
 
-	mock.ExpectQuery(`SELECT v\.id, v\.user_id, v\.comment_mode, v\.share_expires_at, v\.share_password FROM videos v WHERE v\.share_token = \$1 AND v\.status IN \('ready', 'processing'\)`).
+	mock.ExpectQuery(`SELECT v\.id, v\.user_id, v\.comment_mode, v\.share_expires_at, v\.share_password, v\.email_gate_enabled FROM videos v WHERE v\.share_token = \$1 AND v\.status IN \('ready', 'processing'\)`).
 		WithArgs(shareToken).
-		WillReturnRows(commentVideoRows().AddRow("video-123", "owner-1", "disabled", &expiresAt, (*string)(nil)))
+		WillReturnRows(commentVideoRows().AddRow("video-123", "owner-1", "disabled", &expiresAt, (*string)(nil), false))
 
 	r := chi.NewRouter()
 	r.Get("/api/watch/{shareToken}/comments", handler.ListWatchComments)
@@ -1298,9 +1298,9 @@ func TestListWatchComments_WithJWT_NonOwner_ExcludesPrivate(t *testing.T) {
 	expiresAt := time.Now().Add(24 * time.Hour)
 	now := time.Now()
 
-	mock.ExpectQuery(`SELECT v\.id, v\.user_id, v\.comment_mode, v\.share_expires_at, v\.share_password FROM videos v WHERE v\.share_token = \$1 AND v\.status IN \('ready', 'processing'\)`).
+	mock.ExpectQuery(`SELECT v\.id, v\.user_id, v\.comment_mode, v\.share_expires_at, v\.share_password, v\.email_gate_enabled FROM videos v WHERE v\.share_token = \$1 AND v\.status IN \('ready', 'processing'\)`).
 		WithArgs(shareToken).
-		WillReturnRows(commentVideoRows().AddRow(videoID, ownerID, "anonymous", &expiresAt, (*string)(nil)))
+		WillReturnRows(commentVideoRows().AddRow(videoID, ownerID, "anonymous", &expiresAt, (*string)(nil), false))
 
 	mock.ExpectQuery(`SELECT c\.id, c\.user_id, c\.author_name, c\.body, c\.is_private, c\.created_at, c\.video_timestamp_seconds FROM video_comments c WHERE c\.video_id = \$1 AND c\.is_private = false ORDER BY c\.created_at ASC`).
 		WithArgs(videoID).
@@ -1344,9 +1344,9 @@ func TestListWatchComments_WithJWT_Owner_IncludesPrivate(t *testing.T) {
 	now := time.Now()
 	commenterID := "commenter-1"
 
-	mock.ExpectQuery(`SELECT v\.id, v\.user_id, v\.comment_mode, v\.share_expires_at, v\.share_password FROM videos v WHERE v\.share_token = \$1 AND v\.status IN \('ready', 'processing'\)`).
+	mock.ExpectQuery(`SELECT v\.id, v\.user_id, v\.comment_mode, v\.share_expires_at, v\.share_password, v\.email_gate_enabled FROM videos v WHERE v\.share_token = \$1 AND v\.status IN \('ready', 'processing'\)`).
 		WithArgs(shareToken).
-		WillReturnRows(commentVideoRows().AddRow(videoID, ownerID, "anonymous", &expiresAt, (*string)(nil)))
+		WillReturnRows(commentVideoRows().AddRow(videoID, ownerID, "anonymous", &expiresAt, (*string)(nil), false))
 
 	mock.ExpectQuery(`SELECT c\.id, c\.user_id, c\.author_name, c\.body, c\.is_private, c\.created_at, c\.video_timestamp_seconds FROM video_comments c WHERE c\.video_id = \$1 ORDER BY c\.created_at ASC`).
 		WithArgs(videoID).
@@ -1390,9 +1390,9 @@ func TestListWatchComments_ExpiredVideo_Returns410(t *testing.T) {
 	shareToken := "abc123defghi"
 	expiresAt := time.Now().Add(-1 * time.Hour)
 
-	mock.ExpectQuery(`SELECT v\.id, v\.user_id, v\.comment_mode, v\.share_expires_at, v\.share_password FROM videos v WHERE v\.share_token = \$1 AND v\.status IN \('ready', 'processing'\)`).
+	mock.ExpectQuery(`SELECT v\.id, v\.user_id, v\.comment_mode, v\.share_expires_at, v\.share_password, v\.email_gate_enabled FROM videos v WHERE v\.share_token = \$1 AND v\.status IN \('ready', 'processing'\)`).
 		WithArgs(shareToken).
-		WillReturnRows(commentVideoRows().AddRow("video-123", "owner-1", "anonymous", &expiresAt, (*string)(nil)))
+		WillReturnRows(commentVideoRows().AddRow("video-123", "owner-1", "anonymous", &expiresAt, (*string)(nil), false))
 
 	r := chi.NewRouter()
 	r.Get("/api/watch/{shareToken}/comments", handler.ListWatchComments)
@@ -1577,9 +1577,9 @@ func TestPostWatchComment_DispatchesWebhookWithoutEmailOrSlack(t *testing.T) {
 	videoID := "video-123"
 	ownerID := "owner-user-1"
 
-	mock.ExpectQuery(`SELECT v\.id, v\.user_id, v\.comment_mode, v\.share_expires_at, v\.share_password FROM videos v WHERE v\.share_token = \$1`).
+	mock.ExpectQuery(`SELECT v\.id, v\.user_id, v\.comment_mode, v\.share_expires_at, v\.share_password, v\.email_gate_enabled FROM videos v WHERE v\.share_token = \$1`).
 		WithArgs(shareToken).
-		WillReturnRows(commentVideoRows().AddRow(videoID, ownerID, "anonymous", (*time.Time)(nil), (*string)(nil)))
+		WillReturnRows(commentVideoRows().AddRow(videoID, ownerID, "anonymous", (*time.Time)(nil), (*string)(nil), false))
 
 	mock.ExpectQuery(`INSERT INTO video_comments`).
 		WithArgs(videoID, (*string)(nil), "Someone", "", "Great video!", false, (*float64)(nil)).

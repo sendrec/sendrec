@@ -109,30 +109,9 @@ func (h *Handler) optionalUserID(r *http.Request) string {
 func (h *Handler) PostWatchComment(w http.ResponseWriter, r *http.Request) {
 	shareToken := chi.URLParam(r, "shareToken")
 
-	var videoID, ownerID, commentMode string
-	var shareExpiresAt *time.Time
-	var sharePassword *string
-
-	err := h.db.QueryRow(r.Context(),
-		`SELECT v.id, v.user_id, v.comment_mode, v.share_expires_at, v.share_password
-		 FROM videos v WHERE v.share_token = $1 AND v.status IN ('ready', 'processing')`,
-		shareToken,
-	).Scan(&videoID, &ownerID, &commentMode, &shareExpiresAt, &sharePassword)
-	if err != nil {
-		httputil.WriteError(w, http.StatusNotFound, "video not found")
+	videoID, ownerID, commentMode, ok := h.lookupWatchVideo(w, r)
+	if !ok {
 		return
-	}
-
-	if shareExpiresAt != nil && time.Now().After(*shareExpiresAt) {
-		httputil.WriteError(w, http.StatusGone, "link expired")
-		return
-	}
-
-	if sharePassword != nil {
-		if !hasValidWatchCookie(r, h.hmacSecret, shareToken, *sharePassword) {
-			httputil.WriteError(w, http.StatusForbidden, "password required")
-			return
-		}
 	}
 
 	if commentMode == "disabled" {
@@ -213,7 +192,7 @@ func (h *Handler) PostWatchComment(w http.ResponseWriter, r *http.Request) {
 
 	var commentID string
 	var createdAt time.Time
-	err = h.db.QueryRow(r.Context(),
+	err := h.db.QueryRow(r.Context(),
 		`INSERT INTO video_comments (video_id, user_id, author_name, author_email, body, is_private, video_timestamp_seconds)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7)
 		 RETURNING id, created_at`,
@@ -296,12 +275,13 @@ func (h *Handler) lookupWatchVideo(w http.ResponseWriter, r *http.Request) (vide
 
 	var shareExpiresAt *time.Time
 	var sharePassword *string
+	var emailGateEnabled bool
 
 	err := h.db.QueryRow(r.Context(),
-		`SELECT v.id, v.user_id, v.comment_mode, v.share_expires_at, v.share_password
+		`SELECT v.id, v.user_id, v.comment_mode, v.share_expires_at, v.share_password, v.email_gate_enabled
 		 FROM videos v WHERE v.share_token = $1 AND v.status IN ('ready', 'processing')`,
 		shareToken,
-	).Scan(&videoID, &ownerID, &commentMode, &shareExpiresAt, &sharePassword)
+	).Scan(&videoID, &ownerID, &commentMode, &shareExpiresAt, &sharePassword, &emailGateEnabled)
 	if err != nil {
 		httputil.WriteError(w, http.StatusNotFound, "video not found")
 		return "", "", "", false
@@ -312,11 +292,8 @@ func (h *Handler) lookupWatchVideo(w http.ResponseWriter, r *http.Request) (vide
 		return "", "", "", false
 	}
 
-	if sharePassword != nil {
-		if !hasValidWatchCookie(r, h.hmacSecret, shareToken, *sharePassword) {
-			httputil.WriteError(w, http.StatusForbidden, "password required")
-			return "", "", "", false
-		}
+	if !h.enforceWatchAccess(w, r, shareToken, sharePassword, emailGateEnabled) {
+		return "", "", "", false
 	}
 
 	return videoID, ownerID, commentMode, true
