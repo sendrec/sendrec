@@ -345,6 +345,8 @@ func (s *Server) routes() {
 				r.Get("/providers", s.ssoHandler.Providers)
 				r.Get("/org", s.ssoHandler.InitiateOrgSSO)
 				r.Get("/org/callback", s.ssoHandler.OrgCallback)
+				r.Get("/link", s.ssoHandler.PendingLink)
+				r.With(maxBodySize(64*1024)).Post("/link", s.ssoHandler.ConfirmLink)
 				r.Get("/{provider}", s.ssoHandler.Initiate)
 				r.Get("/{provider}/callback", s.ssoHandler.Callback)
 			})

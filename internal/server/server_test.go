@@ -567,6 +567,14 @@ func TestSCIMPutUserRouteRequiresAuth(t *testing.T) {
 		WithArgs("org-1").
 		WillReturnRows(pgxmock.NewRows([]string{"token_hash", "subscription_plan"}).AddRow(tokenHash, "business"))
 
+	mock.ExpectQuery(`SELECT u\.id, u\.email, u\.name`).
+		WithArgs("org-1", "user-1").
+		WillReturnRows(pgxmock.NewRows([]string{"id", "email", "name", "external_id", "active"}).
+			AddRow("user-1", "jane@example.com", "Jane", "ext-123", true))
+	mock.ExpectQuery(`SELECT u\.password = ''`).
+		WithArgs("user-1", "org-1").
+		WillReturnRows(pgxmock.NewRows([]string{"managed"}).AddRow(true))
+
 	mock.ExpectExec(`UPDATE users SET email = \$1, name = \$2 WHERE id = \$3`).
 		WithArgs("jane.updated@example.com", "Jane Updated", "user-1").
 		WillReturnResult(pgxmock.NewResult("UPDATE", 1))
@@ -576,11 +584,11 @@ func TestSCIMPutUserRouteRequiresAuth(t *testing.T) {
 		WillReturnResult(pgxmock.NewResult("INSERT", 1))
 
 	mock.ExpectExec(`INSERT INTO external_identities`).
-		WithArgs("user-1", "org-1", "ext-123", "jane.updated@example.com").
+		WithArgs("user-1", "scim:org-1", "ext-123", "jane.updated@example.com").
 		WillReturnResult(pgxmock.NewResult("INSERT", 1))
 
 	mock.ExpectQuery(`SELECT`).
-		WithArgs("user-1", "org-1").
+		WithArgs("org-1", "user-1").
 		WillReturnRows(pgxmock.NewRows([]string{"id", "email", "name", "external_id", "active"}).
 			AddRow("user-1", "jane.updated@example.com", "Jane Updated", "ext-123", true))
 

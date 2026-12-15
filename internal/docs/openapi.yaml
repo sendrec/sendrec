@@ -6445,11 +6445,77 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
 
+  /api/auth/sso/link:
+    get:
+      tags: [SSO]
+      summary: Get the pending workspace SSO connection
+      description: Describes the workspace SSO connection waiting for confirmation, identified by the sso_link cookie set by the workspace SSO callback.
+      operationId: getPendingSSOLink
+      responses:
+        "200":
+          description: Pending connection
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [email, workspace]
+                properties:
+                  email:
+                    type: string
+                    format: email
+                  workspace:
+                    type: string
+        "400":
+          description: No pending connection, or it has expired
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+    post:
+      tags: [SSO]
+      summary: Confirm a workspace SSO connection
+      description: Connects the workspace's identity provider to an existing account after checking the account password, then signs the user in.
+      operationId: confirmSSOLink
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password:
+                  type: string
+                  format: password
+      responses:
+        "200":
+          description: Connected; returns an access token and sets the refresh token cookie
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [accessToken]
+                properties:
+                  accessToken:
+                    type: string
+        "400":
+          description: No pending connection, or it has expired
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Incorrect password
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
   /api/auth/sso/org/callback:
     get:
       tags: [SSO]
       summary: Workspace SSO callback
-      description: Handles the callback from the workspace identity provider. Validates the token, creates or links the user account, and redirects to the frontend.
+      description: Handles the callback from the workspace identity provider. Validates the token, creates the user account if needed, and redirects to the frontend. If the email belongs to an existing account that is not yet connected to the workspace, it redirects to a page where the account owner confirms with their password.
       operationId: workspaceSSOCallback
       parameters:
         - name: code

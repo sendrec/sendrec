@@ -16,6 +16,7 @@ interface AuthFormProps {
   footer: ReactNode;
   afterSubmit?: ReactNode;
   initialEmail?: string;
+  emailReadOnly?: boolean;
   notice?: string;
 }
 
@@ -28,6 +29,7 @@ export function AuthForm({
   footer,
   afterSubmit,
   initialEmail = "",
+  emailReadOnly,
   notice,
 }: AuthFormProps) {
   const [name, setName] = useState("");
@@ -114,6 +116,7 @@ export function AuthForm({
             type="email"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
+            readOnly={emailReadOnly}
             required
           />
         </label>
