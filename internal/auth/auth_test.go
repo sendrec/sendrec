@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/pashagolub/pgxmock/v6"
+	"github.com/sendrec/sendrec/internal/database"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -1916,15 +1919,68 @@ func TestResetPassword_MissingFields(t *testing.T) {
 	}
 }
 
-// --- GetUser ---
+func TestTranscriptionPreferenceRevision(t *testing.T) {
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	db, err := database.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.Migrate(dsn); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var id string
+	if err := tx.QueryRow(ctx, "INSERT INTO users (email,name,password) VALUES (gen_random_uuid()::text || '@example.test','Revision','x') RETURNING id").Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	h := NewHandler(tx, testSecret, false)
+	save := func(account string, revision int, value bool, wantCode int) {
+		t.Helper()
+		body := fmt.Sprintf(`{"userId":%q,"autoTranscribeRevision":%d,"autoTranscribeNewVideos":%t}`, account, revision, value)
+		r := httptest.NewRequest(http.MethodPatch, "/api/user/transcription-preference", strings.NewReader(body))
+		w := httptest.NewRecorder()
+		h.UpdateTranscriptionPreference(w, r.WithContext(ContextWithUserID(ctx, id)))
+		if w.Code != wantCode {
+			t.Fatalf("save revision %d returned %d, want %d: %s", revision, w.Code, wantCode, w.Body.String())
+		}
+	}
+	save("another-account", 0, false, http.StatusForbidden)
+	save(id, 0, false, http.StatusOK)
+	save(id, 0, false, http.StatusConflict)
+	// Older app versions omit the revision when changing this setting.
+	if _, err := tx.Exec(ctx, "UPDATE users SET auto_transcribe=true WHERE id=$1", id); err != nil {
+		t.Fatal(err)
+	}
+	save(id, 1, false, http.StatusConflict)
+	if _, err := tx.Exec(ctx, "UPDATE users SET name='Updated', auto_transcribe=true WHERE id=$1", id); err != nil {
+		t.Fatal(err)
+	}
+	save(id, 2, false, http.StatusOK)
+	// Replaying a request even after the value returns to its starting point cannot overwrite a later choice.
+	save(id, 0, true, http.StatusConflict)
+	if _, err := tx.Exec(ctx, "UPDATE users SET name='Final' WHERE id=$1", id); err != nil {
+		t.Fatal(err)
+	}
+	save(id, 3, false, http.StatusOK)
+	save(id, 3, true, http.StatusConflict)
+}
 
 func TestGetUser_Success(t *testing.T) {
 	handler, mock := newTestHandler(t)
 	defer mock.Close()
 
-	mock.ExpectQuery(`SELECT name, email, transcription_language, noise_reduction, retention_days, auto_transcribe FROM users WHERE id = \$1`).
+	mock.ExpectQuery(`SELECT name, email, transcription_language, noise_reduction, retention_days, auto_transcribe, auto_transcribe_revision FROM users WHERE id = \$1`).
 		WithArgs("user-uuid-1").
-		WillReturnRows(pgxmock.NewRows([]string{"name", "email", "transcription_language", "noise_reduction", "retention_days", "auto_transcribe"}).AddRow("Alice", "alice@example.com", "auto", true, 0, false))
+		WillReturnRows(pgxmock.NewRows([]string{"name", "email", "transcription_language", "noise_reduction", "retention_days", "auto_transcribe", "auto_transcribe_revision"}).AddRow("Alice", "alice@example.com", "auto", true, 0, false, int64(3)))
 
 	req := httptest.NewRequest(http.MethodGet, "/api/user", nil)
 	req = req.WithContext(context.WithValue(req.Context(), userIDKey, "user-uuid-1"))
@@ -1937,6 +1993,8 @@ func TestGetUser_Success(t *testing.T) {
 	}
 
 	var resp struct {
+		ID                      string `json:"id"`
+		Revision                *int64 `json:"autoTranscribeRevision"`
 		Name                    string `json:"name"`
 		Email                   string `json:"email"`
 		AutoTranscribeNewVideos *bool  `json:"autoTranscribeNewVideos"`
@@ -1953,6 +2011,9 @@ func TestGetUser_Success(t *testing.T) {
 	if resp.AutoTranscribeNewVideos == nil || *resp.AutoTranscribeNewVideos {
 		t.Error("expected autoTranscribeNewVideos to be present and false")
 	}
+	if resp.ID != "user-uuid-1" || resp.Revision == nil || *resp.Revision != 3 {
+		t.Error("profile did not identify the account and its current preference revision")
+	}
 
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Errorf("unmet mock expectations: %v", err)
@@ -1963,7 +2024,7 @@ func TestGetUser_NotFound(t *testing.T) {
 	handler, mock := newTestHandler(t)
 	defer mock.Close()
 
-	mock.ExpectQuery(`SELECT name, email, transcription_language, noise_reduction, retention_days, auto_transcribe FROM users WHERE id = \$1`).
+	mock.ExpectQuery(`SELECT name, email, transcription_language, noise_reduction, retention_days, auto_transcribe, auto_transcribe_revision FROM users WHERE id = \$1`).
 		WithArgs("missing-id").
 		WillReturnError(pgx.ErrNoRows)
 
@@ -2113,10 +2174,10 @@ func TestGetUser_IncludesTranscriptionLanguage(t *testing.T) {
 	handler, mock := newTestHandler(t)
 	defer mock.Close()
 
-	mock.ExpectQuery(`SELECT name, email, transcription_language, noise_reduction, retention_days, auto_transcribe FROM users WHERE id = \$1`).
+	mock.ExpectQuery(`SELECT name, email, transcription_language, noise_reduction, retention_days, auto_transcribe, auto_transcribe_revision FROM users WHERE id = \$1`).
 		WithArgs("user-uuid-1").
-		WillReturnRows(pgxmock.NewRows([]string{"name", "email", "transcription_language", "noise_reduction", "retention_days", "auto_transcribe"}).
-			AddRow("Alice", "alice@example.com", "de", true, 0, true))
+		WillReturnRows(pgxmock.NewRows([]string{"name", "email", "transcription_language", "noise_reduction", "retention_days", "auto_transcribe", "auto_transcribe_revision"}).
+			AddRow("Alice", "alice@example.com", "de", true, 0, true, int64(0)))
 
 	req := httptest.NewRequest(http.MethodGet, "/api/user", nil)
 	req = req.WithContext(context.WithValue(req.Context(), userIDKey, "user-uuid-1"))
