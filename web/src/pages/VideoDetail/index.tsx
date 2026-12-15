@@ -100,16 +100,15 @@ export function VideoDetail() {
   useEffect(() => {
     async function fetchData() {
       try {
-        const [videos, limitsData, foldersData, tagsData, playlistsData] =
+        const [found, limitsData, foldersData, tagsData, playlistsData] =
           await Promise.all([
-            apiFetch<Video[]>("/api/videos"),
+            apiFetch<Video>(`/api/videos/${id}`),
             apiFetch<LimitsResponse>("/api/videos/limits"),
             apiFetch<Folder[]>("/api/folders"),
             apiFetch<Tag[]>("/api/tags"),
             apiFetch<PlaylistInfo[]>("/api/playlists"),
           ]);
-        const found = videos?.find((v) => v.id === id) ?? null;
-        setVideo(found);
+        setVideo(found ?? null);
         if (found?.transcriptionLanguage) {
           setRetranscribeLanguage(found.transcriptionLanguage);
         }
@@ -184,8 +183,7 @@ export function VideoDetail() {
   }, [issueDropdownOpen]);
 
   async function refetchVideo() {
-    const videos = await apiFetch<Video[]>("/api/videos");
-    const found = videos?.find((v) => v.id === id) ?? null;
+    const found = await apiFetch<Video>(`/api/videos/${id}`);
     if (found) {
       setVideo(found);
       // The page only loads segments on mount, so pick them up when a
@@ -266,7 +264,8 @@ export function VideoDetail() {
       busy(video?.transcriptStatus) ||
       busy(video?.summaryStatus)
     ) {
-      const interval = setInterval(() => refetchVideo(), 3000);
+      // A failed poll is retried by the next one.
+      const interval = setInterval(() => refetchVideo().catch(() => {}), 3000);
       return () => clearInterval(interval);
     }
   }, [video?.status, video?.documentStatus, video?.transcriptStatus, video?.summaryStatus]);

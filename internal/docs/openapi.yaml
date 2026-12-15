@@ -2707,6 +2707,38 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
 
   /api/videos/{id}:
+    get:
+      tags: [Videos]
+      summary: Get a video
+      description: Rate limited to 2 requests per second with a burst of 10.
+      operationId: getVideo
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The video
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VideoItem"
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Video not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
     patch:
       tags: [Videos]
       summary: Update a video
@@ -3678,7 +3710,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/CommentsResponse"
         "403":
-          description: Password required
+          description: Password or email required
           content:
             application/json:
               schema:
@@ -3729,7 +3761,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "403":
-          description: Comments disabled or password required
+          description: Comments disabled, or password or email required
           content:
             application/json:
               schema:

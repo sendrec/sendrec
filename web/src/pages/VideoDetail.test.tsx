@@ -185,7 +185,7 @@ function setupDefaultMocks(
   } = {},
 ) {
   mockApiFetch
-    .mockResolvedValueOnce([overrides.video ?? makeVideo()])
+    .mockResolvedValueOnce(overrides.video ?? makeVideo())
     .mockResolvedValueOnce(overrides.limits ?? defaultLimits)
     .mockResolvedValueOnce(overrides.folders ?? defaultFolders)
     .mockResolvedValueOnce(overrides.tags ?? defaultTags)
@@ -262,10 +262,10 @@ describe("VideoDetail", () => {
     expect(screen.getByText(/3 views/)).toBeInTheDocument();
   });
 
-  it("fetches video list when no router state and finds video by id", async () => {
+  it("fetches the video by id, so videos of any age open", async () => {
     const video = makeVideo({ id: "v1", title: "Fetched Video" });
     mockApiFetch
-      .mockResolvedValueOnce([video, makeVideo({ id: "v2", title: "Other" })])
+      .mockResolvedValueOnce(video)
       .mockResolvedValueOnce(defaultLimits)
       .mockResolvedValueOnce(defaultFolders)
       .mockResolvedValueOnce(defaultTags)
@@ -280,7 +280,7 @@ describe("VideoDetail", () => {
         "Fetched Video",
       );
     });
-    expect(mockApiFetch).toHaveBeenCalledWith("/api/videos");
+    expect(mockApiFetch).toHaveBeenCalledWith("/api/videos/v1");
   });
 
   it("shows back to library link", async () => {
@@ -312,9 +312,9 @@ describe("VideoDetail", () => {
     expect(viewerLink).toHaveAttribute("target", "_blank");
   });
 
-  it("shows video not found when ID does not match", async () => {
+  it("shows video not found when the server does not have it", async () => {
     mockApiFetch
-      .mockResolvedValueOnce([makeVideo({ id: "v1" })])
+      .mockRejectedValueOnce(new Error("video not found"))
       .mockResolvedValueOnce(defaultLimits)
       .mockResolvedValueOnce(defaultFolders)
       .mockResolvedValueOnce(defaultTags)
@@ -1095,7 +1095,7 @@ describe("VideoDetail", () => {
       if (url === "/api/videos/v1/thumbnail") {
         return { uploadUrl: "https://s3.example.com/put", thumbnailKey: "recordings/u/tok.abc.jpg", mediaVersion: 3 };
       }
-      if (url === "/api/videos") return [makeVideo()];
+      if (url === "/api/videos/v1") return makeVideo();
       return undefined;
     });
     const fetchMock = vi.fn().mockResolvedValue({ ok: putOk });
@@ -1130,7 +1130,7 @@ describe("VideoDetail", () => {
     expect(
       await screen.findByText("The video changed while the thumbnail was uploading. Try again."),
     ).toBeInTheDocument();
-    const refetches = mockApiFetch.mock.calls.filter(([url]) => url === "/api/videos");
+    const refetches = mockApiFetch.mock.calls.filter(([url]) => url === "/api/videos/v1");
     expect(refetches.length).toBeGreaterThan(0);
   });
 
@@ -1775,7 +1775,7 @@ describe("VideoDetail", () => {
 
   it("shows placeholder when no thumbnail and no video URL", async () => {
     mockApiFetch
-      .mockResolvedValueOnce([makeVideo({ thumbnailUrl: undefined })])
+      .mockResolvedValueOnce(makeVideo({ thumbnailUrl: undefined }))
       .mockResolvedValueOnce(defaultLimits)
       .mockResolvedValueOnce(defaultFolders)
       .mockResolvedValueOnce(defaultTags)
@@ -1801,7 +1801,7 @@ describe("VideoDetail", () => {
 
   it("does not show placeholder when thumbnail exists", async () => {
     mockApiFetch
-      .mockResolvedValueOnce([makeVideo()])
+      .mockResolvedValueOnce(makeVideo())
       .mockResolvedValueOnce(defaultLimits)
       .mockResolvedValueOnce(defaultFolders)
       .mockResolvedValueOnce(defaultTags)
@@ -1829,10 +1829,10 @@ describe("VideoDetail", () => {
       expect(screen.getByText("Processing")).toBeInTheDocument();
     });
     mockApiFetch.mockClear();
-    mockApiFetch.mockResolvedValue([makeVideo({ status: "ready" })]);
+    mockApiFetch.mockResolvedValue(makeVideo({ status: "ready" }));
     await waitFor(
       () => {
-        expect(mockApiFetch).toHaveBeenCalledWith("/api/videos");
+        expect(mockApiFetch).toHaveBeenCalledWith("/api/videos/v1");
       },
       { timeout: 4000 },
     );
@@ -1848,7 +1848,7 @@ describe("VideoDetail", () => {
       Promise.resolve(
         path === "/api/videos/v1/transcript"
           ? { status: "ready", segments: [{ start: 0, end: 2.5, text: "Hello from the poll" }] }
-          : [makeVideo({ transcriptStatus: "ready" })],
+          : makeVideo({ transcriptStatus: "ready" }),
       ),
     );
     expect(
@@ -1864,10 +1864,10 @@ describe("VideoDetail", () => {
       expect(screen.getByRole("heading", { level: 1 })).toBeInTheDocument();
     });
     mockApiFetch.mockClear();
-    mockApiFetch.mockResolvedValue([makeVideo({ summaryStatus: "ready" })]);
+    mockApiFetch.mockResolvedValue(makeVideo({ summaryStatus: "ready" }));
     await waitFor(
       () => {
-        expect(mockApiFetch).toHaveBeenCalledWith("/api/videos");
+        expect(mockApiFetch).toHaveBeenCalledWith("/api/videos/v1");
       },
       { timeout: 4000 },
     );
