@@ -21,6 +21,12 @@ type TranscriptSegment struct {
 	Speaker string  `json:"speaker,omitempty"`
 }
 
+// These fields describe one published transcript. Its publisher separately
+// decides whether to queue a summary for the new captions.
+const clearCaptionDerivedFields = `summary = NULL, chapters = NULL, summary_started_at = NULL,
+	document = NULL, document_status = 'none', document_started_at = NULL,
+	suggested_title = NULL, title_suggested_at = NULL`
+
 func transcriptFileKey(userID, shareToken string) string {
 	return fmt.Sprintf("recordings/%s/%s.vtt", userID, shareToken)
 }
@@ -228,7 +234,7 @@ func processTranscription(workerCtx context.Context, db database.DBTX, storage O
 
 	published, err := publishUpload(ctx, db, "transcript_key",
 		`UPDATE videos SET transcript_key = $2, transcript_json = $3, transcript_status = 'ready', transcript_started_at = NULL,
-		     summary_status = CASE WHEN $6 THEN 'pending' ELSE summary_status END, updated_at = now()
+		     `+clearCaptionDerivedFields+`, summary_status = CASE WHEN $6 THEN 'pending' ELSE 'none' END, updated_at = now()
 		 WHERE id = $1 AND media_version = $4 AND transcript_started_at = $5
 		   AND transcript_status = 'processing' AND status != 'deleted'`,
 		videoID, transcriptKey, string(segmentsJSON), version, startedAt, aiEnabled)

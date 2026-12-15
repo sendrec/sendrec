@@ -443,7 +443,8 @@ func (h *Handler) UploadTranscript(w http.ResponseWriter, r *http.Request) {
 	// video may have been transferred while the transcript was uploading.
 	scope, scopeArgs := orgRowFilter(r.Context(), videoID, []any{videoID, transcriptKey, string(segmentsJSON), version}, "")
 	published, err := publishUpload(r.Context(), h.db, "transcript_key",
-		`UPDATE videos SET transcript_key = $2, transcript_json = $3, transcript_status = 'ready', transcript_started_at = NULL, updated_at = now()
+		`UPDATE videos SET transcript_key = $2, transcript_json = $3, transcript_status = 'ready', transcript_started_at = NULL,
+		     `+clearCaptionDerivedFields+`, summary_status = 'none', updated_at = now()
 		 WHERE id = $1 AND `+scope+` AND media_version = $4 AND status != 'deleted'`,
 		scopeArgs...)
 	if err != nil {

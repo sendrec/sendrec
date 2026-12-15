@@ -45,13 +45,13 @@ func TestProcessNextDocument_Success(t *testing.T) {
 	// Claim next pending job
 	mock.ExpectQuery(`UPDATE videos SET document_status = 'processing'`).
 		WillReturnRows(
-			pgxmock.NewRows([]string{"id", "transcript_json", "transcription_language", "media_version"}).
-				AddRow("vid-1", transcriptJSON, "auto", 2),
+			pgxmock.NewRows([]string{"id", "transcript_json", "transcription_language", "media_version", "caption_identity"}).
+				AddRow("vid-1", transcriptJSON, "auto", 2, "source.vtt"),
 		)
 
 	// Save document result
 	mock.ExpectExec(`UPDATE videos SET document = .+, document_status = 'ready'`).
-		WithArgs(pgxmock.AnyArg(), "vid-1", 2).
+		WithArgs("vid-1", 2, "source.vtt", pgxmock.AnyArg()).
 		WillReturnResult(pgxmock.NewResult("UPDATE", 1))
 
 	processNextDocument(context.Background(), mock, ai)
@@ -74,7 +74,7 @@ func TestProcessNextDocument_NoPendingJobs(t *testing.T) {
 
 	// Claim query returns no rows
 	mock.ExpectQuery(`UPDATE videos SET document_status = 'processing'`).
-		WillReturnRows(pgxmock.NewRows([]string{"id", "transcript_json", "transcription_language", "media_version"}))
+		WillReturnRows(pgxmock.NewRows([]string{"id", "transcript_json", "transcription_language", "media_version", "caption_identity"}))
 
 	processNextDocument(context.Background(), mock, nil)
 
