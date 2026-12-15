@@ -149,8 +149,8 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 
 	var videoID string
 	err = h.db.QueryRow(r.Context(),
-		`INSERT INTO videos (user_id, organization_id, title, duration, file_size, file_key, share_token, webcam_key, content_type)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
+		`INSERT INTO videos (user_id, organization_id, title, duration, file_size, file_key, share_token, webcam_key, content_type, auto_transcribe)
+		 SELECT id, $2, $3, $4, $5, $6, $7, $8, $9, auto_transcribe FROM users WHERE id = $1 RETURNING id`,
 		userID, orgIDArg, title, req.Duration, req.FileSize, fileKey, shareToken, webcamKey, contentType,
 	).Scan(&videoID)
 	if err != nil {
@@ -270,8 +270,8 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 
 	var videoID string
 	err = h.db.QueryRow(r.Context(),
-		`INSERT INTO videos (user_id, organization_id, title, duration, file_size, file_key, share_token, content_type)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+		`INSERT INTO videos (user_id, organization_id, title, duration, file_size, file_key, share_token, content_type, auto_transcribe)
+		 SELECT id, $2, $3, $4, $5, $6, $7, $8, auto_transcribe FROM users WHERE id = $1 RETURNING id`,
 		userID, orgIDArg, title, 0, req.FileSize, fileKey, shareToken, req.ContentType,
 	).Scan(&videoID)
 	if err != nil {
