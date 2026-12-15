@@ -134,6 +134,34 @@ describe("Settings", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
+  it.each([true, false])("keeps a timed-out save unconfirmed if the read precedes the commit (initially %s)", async (initial) => {
+    let saved = initial;
+    let commit!: () => void;
+    mockApiFetch.mockImplementation(async (path: string, options?: RequestInit) => {
+      if (options?.method === "PATCH") {
+        const requested = JSON.parse(String(options.body)).autoTranscribeNewVideos;
+        commit = () => { saved = requested; };
+        throw new ApiError(504, "Gateway timeout");
+      }
+      if (path === "/api/user") return { name: "Alice", email: "alice@example.com", autoTranscribeNewVideos: saved };
+      if (path === "/api/videos/limits") return { transcriptionEnabled: true };
+      return null;
+    });
+    const settings = renderSettings();
+    const label = { name: "Automatically transcribe new videos" };
+    const control = await screen.findByRole("checkbox", label);
+    await userEvent.click(control);
+    expect(mockApiFetch).toHaveBeenCalledWith("/api/user", { cache: "no-store" });
+    commit();
+    expect(control).toBePartiallyChecked();
+    expect(control).toBeDisabled();
+    expect(screen.getByRole("alert")).toHaveTextContent(/couldn.t confirm/i);
+
+    settings.unmount();
+    renderSettings();
+    expect(await screen.findByRole("checkbox", label)).toHaveProperty("checked", !initial);
+  });
+
   it("shows an unknown preference when both saving and reading it back fail", async () => {
     let offline = false;
     mockApiFetch.mockImplementation(async (path: string) => {

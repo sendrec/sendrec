@@ -93,14 +93,11 @@ export function ProfileSection({
         setAutoTranscribeError(err.message);
         return;
       }
-      // The write may have committed before the response was lost.
+      // A timed-out write can still commit after this read.
       const refreshed = await apiFetch<UserProfile>("/api/user", { cache: "no-store" }).catch(() => undefined);
-      const saved = refreshed?.autoTranscribeNewVideos;
-      setAutoTranscribe(saved ?? null);
-      if (saved === undefined) {
+      if (refreshed?.autoTranscribeNewVideos !== enabled) {
+        setAutoTranscribe(null);
         setAutoTranscribeError("Couldn't confirm your transcription preference. Reload Settings to check it.");
-      } else if (saved !== enabled) {
-        setAutoTranscribeError(err instanceof Error ? err.message : "Could not save your transcription preference.");
       }
     } finally {
       setSavingAutoTranscribe(false);
