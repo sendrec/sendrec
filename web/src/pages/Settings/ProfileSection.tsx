@@ -317,8 +317,9 @@ function RecordingDefaults() {
       </div>
 
       <div className="form-field" style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-        <label className="form-label" style={{ margin: 0 }}>Countdown timer</label>
+        <label className="form-label" htmlFor="recording-countdown" style={{ margin: 0 }}>Countdown timer</label>
         <button
+          id="recording-countdown"
           type="button"
           className={`toggle-track${countdown ? " active" : ""}`}
           onClick={() => setCountdown(!countdown)}
@@ -330,8 +331,9 @@ function RecordingDefaults() {
       </div>
 
       <div className="form-field" style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-        <label className="form-label" style={{ margin: 0 }}>System audio capture</label>
+        <label className="form-label" htmlFor="recording-system-audio" style={{ margin: 0 }}>System audio capture</label>
         <button
+          id="recording-system-audio"
           type="button"
           className={`toggle-track${systemAudio ? " active" : ""}`}
           onClick={() => setSystemAudio(!systemAudio)}

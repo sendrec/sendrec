@@ -41,12 +41,6 @@ describe("Settings", () => {
     vi.restoreAllMocks();
   });
 
-  it("has no accessibility violations", async () => {
-    mockApiFetch.mockReturnValue(new Promise(() => {}));
-    const { container } = renderSettings();
-    await expectNoA11yViolations(container);
-  });
-
   it("shows loading state initially", () => {
     mockApiFetch.mockReturnValue(new Promise(() => {})); // never resolves
     renderSettings();
@@ -96,6 +90,24 @@ describe("Settings", () => {
     await userEvent.click(control);
     expect(control).toBeChecked();
     expect(control).toBeEnabled();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("saves an opt-out from the loaded audio settings", async () => {
+    mockApiFetch.mockImplementation(async (path: string) => {
+      if (path === "/api/user") return { name: "Alice", email: "alice@example.com", autoTranscribeNewVideos: true };
+      if (path === "/api/videos/limits") return { transcriptionEnabled: true };
+      return null;
+    });
+    const { container } = renderSettings();
+    const control = await screen.findByRole("checkbox", { name: "Automatically transcribe new videos" });
+    expect(control).toBeChecked();
+    await expectNoA11yViolations(container);
+    await userEvent.click(control);
+    expect(mockApiFetch).toHaveBeenLastCalledWith("/api/user", {
+      method: "PATCH", body: JSON.stringify({ autoTranscribeNewVideos: false }),
+    });
+    expect(control).not.toBeChecked();
   });
 
   function mockSettingsApi(failing: string[]) {

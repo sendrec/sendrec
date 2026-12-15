@@ -3,11 +3,13 @@ package video
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/sendrec/sendrec/internal/auth"
 )
 
@@ -17,7 +19,10 @@ func TestAutoTranscriptionPreference(t *testing.T) {
 	userID, orgID := seedUserAndOrg(t, pool)
 	memberID := seedMember(t, pool, orgID, "member@example.test", "member")
 	profile := auth.NewHandler(pool, "test-secret", false)
-	videos := NewHandler(pool, &mockStorage{}, "", 0, 0, 0, 0, "test-secret", false)
+	storage := &mockStorage{headSize: 100, headType: "video/mp4", downloadToFileErr: errors.New("media unavailable")}
+	videos := NewHandler(pool, storage, "", 0, 0, 0, 0, "test-secret", false)
+	router := chi.NewRouter()
+	router.Patch("/api/videos/{id}", videos.Update)
 
 	request := func(handler http.HandlerFunc, method, path, body, user, org string) *httptest.ResponseRecorder {
 		t.Helper()
@@ -72,22 +77,53 @@ func TestAutoTranscriptionPreference(t *testing.T) {
 	checkProfile(userID, true)
 	next := create(videos.Create, "/api/videos", userID, "")
 
-	for _, tc := range []struct{ id, want string }{
-		{recording, "none"}, {upload, "none"}, {memberUpload, "pending"}, {next, "pending"},
+	for _, tc := range []struct{ id, user, org, want string }{
+		{recording, userID, "", "none"}, {upload, userID, orgID, "none"},
+		{memberUpload, memberID, orgID, "pending"}, {next, userID, "", "pending"},
 	} {
-		videos.EnqueueJob(context.Background(), JobTypeTranscribe, tc.id, nil)
+		request(router.ServeHTTP, "PATCH", "/api/videos/"+tc.id, `{"status":"ready"}`, tc.user, tc.org)
 		if got := str(readDerived(t, pool, tc.id).status); got != tc.want {
 			t.Errorf("automatic transcript status for %s = %s, want %s", tc.id, got, tc.want)
 		}
 	}
+}
 
-	mustExecDB(t, pool, "UPDATE videos SET status = 'ready' WHERE id = $1", recording)
-	req := httptest.NewRequest(http.MethodPost, "/api/videos/"+recording+"/retranscribe", nil)
-	req = withURLParam(req.WithContext(auth.ContextWithUserID(req.Context(), userID)), "id", recording)
+func TestManualTranscriptionOnOptedOutVideo(t *testing.T) {
+	t.Setenv("TRANSCRIPTION_ENABLED", "true")
+	pool := accountDB(t)
+	owner, org := seedUserAndOrg(t, pool)
+	member := seedMember(t, pool, org, "member@example.test", "member")
+	id := seedVideo(t, pool, owner, &org, "manual")
+	mustExecDB(t, pool, `UPDATE videos SET auto_transcribe=false, status='uploading', transcription_language='en' WHERE id=$1`, id)
+	h := NewHandler(pool, &mockStorage{}, "", 0, 0, 0, 0, "test-secret", false)
+
+	transcribe := func(user, role, body string, wantCode int, wantStatus, wantLanguage string) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/api/videos/"+id+"/retranscribe", strings.NewReader(body))
+		ctx := auth.ContextWithOrg(auth.ContextWithUserID(req.Context(), user), org, role)
+		rec := httptest.NewRecorder()
+		h.Retranscribe(rec, withURLParam(req.WithContext(ctx), "id", id))
+		if rec.Code != wantCode {
+			t.Fatalf("retranscribe returned %d, want %d: %s", rec.Code, wantCode, rec.Body.String())
+		}
+		if !exists(t, pool, `SELECT 1 FROM videos WHERE id=$1 AND transcript_status=$2 AND transcription_language=$3 AND NOT auto_transcribe`, id, wantStatus, wantLanguage) {
+			t.Fatalf("want opted-out video with transcript status %s and language %s", wantStatus, wantLanguage)
+		}
+	}
+	transcribe(owner, "owner", `{"language":"fr"}`, http.StatusNotFound, "none", "en")
+	mustExecDB(t, pool, "UPDATE videos SET status='ready' WHERE id=$1", id)
+	transcribe(member, "member", `{"language":"fr"}`, http.StatusNotFound, "none", "en")
+	transcribe(owner, "owner", `{"language":"fr"}`, http.StatusAccepted, "pending", "fr")
+	mustExecDB(t, pool, "UPDATE videos SET transcript_status='failed' WHERE id=$1", id)
+	transcribe(owner, "owner", "", http.StatusAccepted, "pending", "fr")
+
+	req := authenticatedMultipartRequest(t, "/", "file", "captions.vtt", []byte("WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nHello\n"))
+	ctx := auth.ContextWithOrg(auth.ContextWithUserID(req.Context(), owner), org, "owner")
 	rec := httptest.NewRecorder()
-	videos.Retranscribe(rec, req)
-	if rec.Code != http.StatusAccepted || str(readDerived(t, pool, recording).status) != "pending" {
-		t.Fatalf("explicit transcription failed to queue: %d %s", rec.Code, rec.Body.String())
+	h.UploadTranscript(rec, withURLParam(req.WithContext(ctx), "id", id))
+	if rec.Code != http.StatusOK || !exists(t, pool, `SELECT 1 FROM videos WHERE id=$1 AND NOT auto_transcribe
+		AND transcript_status='ready' AND transcript_json->0->>'text'='Hello'`, id) {
+		t.Fatalf("caption upload failed to publish: %d %s", rec.Code, rec.Body.String())
 	}
 }
 
@@ -111,24 +147,33 @@ func TestEditRespectsAutoTranscriptionOptOut(t *testing.T) {
 	}
 }
 
-func TestWebcamRespectsAutoTranscriptionOptOut(t *testing.T) {
+func TestWebcamRespectsAutoTranscriptionPreference(t *testing.T) {
 	t.Setenv("TRANSCRIPTION_ENABLED", "true")
 	const screen, webcam = "screen.mp4", "webcam.webm"
-	for _, mode := range []string{"composite", "screen-only fallback"} {
-		t.Run(mode, func(t *testing.T) {
+	for _, tc := range []struct {
+		name                          string
+		webcamPresent, autoTranscribe bool
+		wantStatus                    string
+	}{
+		{"composite opted out", true, false, "none"},
+		{"composite opted in", true, true, "pending"},
+		{"screen-only fallback opted out", false, false, "none"},
+		{"screen-only fallback opted in", false, true, "pending"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			pool := accountDB(t)
 			id := seedProcessingVideo(t, pool, screen, "video/mp4")
-			mustExecDB(t, pool, "UPDATE videos SET webcam_key=$2, auto_transcribe=false WHERE id=$1", id, webcam)
+			mustExecDB(t, pool, "UPDATE videos SET webcam_key=$2, auto_transcribe=$3 WHERE id=$1", id, webcam, tc.autoTranscribe)
 			objects := map[string]string{screen: "screen recording"}
-			if mode == "composite" {
+			if tc.webcamPresent {
 				objects[webcam] = "webcam recording"
 			}
 			stubComposite(t, nil)
 			stubFrame(t, nil)
 			CompositeWithWebcam(context.Background(), pool, newMemStorage(objects), id, screen, webcam, "thumb.jpg", "video/mp4")
-			if !exists(t, pool, `SELECT 1 FROM videos WHERE id=$1 AND status='ready' AND transcript_status='none'
-				AND thumbnail_key IS NOT NULL AND (file_key <> $2) = $3`, id, screen, mode == "composite") {
-				t.Fatal("expected a playable video with the correct file, a thumbnail and no transcript")
+			if !exists(t, pool, `SELECT 1 FROM videos WHERE id=$1 AND status='ready' AND transcript_status=$4
+				AND thumbnail_key IS NOT NULL AND (file_key <> $2) = $3`, id, screen, tc.webcamPresent, tc.wantStatus) {
+				t.Fatalf("expected a playable video with the correct file, a thumbnail and transcript status %s", tc.wantStatus)
 			}
 		})
 	}
