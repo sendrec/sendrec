@@ -387,15 +387,20 @@ func (h *Handler) Analytics(w http.ResponseWriter, r *http.Request) {
 	if emailGateEnabled {
 		viewerRows, err := h.db.Query(r.Context(),
 			`SELECT vv.email, vv.created_at,
-			        COUNT(views.id) AS view_count,
-			        COALESCE(MAX(vm.milestone), 0) AS completion,
-			        COALESCE(MAX(views.country), '') AS country,
-			        COALESCE(MAX(views.city), '') AS city
+			        COALESCE(views.view_count, 0),
+			        COALESCE(vm.completion, 0),
+			        COALESCE(views.country, ''),
+			        COALESCE(views.city, '')
 			 FROM video_viewers vv
-			 LEFT JOIN video_views views ON views.video_id = vv.video_id AND views.viewer_hash = vv.viewer_hash
-			 LEFT JOIN view_milestones vm ON vm.video_id = vv.video_id AND vm.viewer_hash = vv.viewer_hash
+			 LEFT JOIN (
+			     SELECT viewer_hash, COUNT(*) AS view_count, MAX(country) AS country, MAX(city) AS city
+			     FROM video_views WHERE video_id = $1 GROUP BY viewer_hash
+			 ) views ON views.viewer_hash = vv.viewer_hash
+			 LEFT JOIN (
+			     SELECT viewer_hash, MAX(milestone) AS completion
+			     FROM view_milestones WHERE video_id = $1 GROUP BY viewer_hash
+			 ) vm ON vm.viewer_hash = vv.viewer_hash
 			 WHERE vv.video_id = $1
-			 GROUP BY vv.email, vv.created_at
 			 ORDER BY vv.created_at DESC`,
 			videoID,
 		)
