@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, waitFor, fireEvent, within } from "@testing-library/react";
+import { act, render, screen, waitFor, fireEvent, within } from "@testing-library/react";
 import { MemoryRouter, Routes, Route } from "react-router-dom";
 import { VideoDetail } from "./VideoDetail";
 import { expectNoA11yViolations } from "../test-utils/a11y";
@@ -854,6 +854,41 @@ describe("VideoDetail", () => {
         { method: "POST" },
       );
     });
+  });
+
+  it("discards old captions, AI results and delayed reads after uploading a replacement", async () => {
+    setupDefaultMocks({
+      video: makeVideo({ transcriptStatus: "ready", summaryStatus: "ready", documentStatus: "ready", suggestedTitle: "Old suggestion" }),
+      limits: { ...defaultLimits, aiEnabled: true, transcriptionEnabled: true },
+    });
+    let finishTranscript!: (value: unknown) => void;
+    let finishDocument!: (value: unknown) => void;
+    let finishJob!: () => void;
+    mockApiFetch.mockImplementationOnce(() => new Promise(resolve => { finishTranscript = resolve; }));
+    renderVideoDetail();
+    expect(await screen.findByText("Old suggestion")).toBeInTheDocument();
+    mockApiFetch.mockImplementationOnce(() => new Promise(resolve => { finishDocument = resolve; }));
+    fireEvent.click(screen.getByRole("button", { name: "View" }));
+    mockApiFetch.mockImplementationOnce(() => new Promise<void>(resolve => { finishJob = resolve; }));
+    fireEvent.click(screen.getByRole("button", { name: "Redo transcript" }));
+    mockApiFetch.mockResolvedValueOnce({ segments: [{ start: 0, end: 1, text: "Corrected captions" }] });
+    const file = new File(["WEBVTT"], "correction.vtt", { type: "text/vtt" });
+    fireEvent.change(screen.getByTestId("transcript-upload-input"), { target: { files: [file] } });
+    await screen.findByText("Corrected captions");
+    expect(screen.queryByText("Old suggestion")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Summarize" })).toBeEnabled();
+    mockApiFetch.mockResolvedValueOnce(makeVideo({ transcriptStatus: "ready" }));
+    await act(async () => {
+      finishTranscript({ segments: [{ start: 0, end: 1, text: "Old captions" }] });
+      finishDocument({ document: "Old document" });
+      finishJob();
+    });
+    expect(screen.getByText("Corrected captions")).toBeInTheDocument();
+    expect(screen.queryByTestId("document-modal")).not.toBeInTheDocument();
+    expect(screen.queryByText("Old suggestion")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Summarize" })).toBeEnabled();
   });
 
   it("shows summarize button when AI enabled", async () => {

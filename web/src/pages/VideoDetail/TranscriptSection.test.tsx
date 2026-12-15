@@ -44,6 +44,7 @@ function renderSection(
       retranscribeLanguage="auto"
       onRetranscribeLanguageChange={() => {}}
       onVideoUpdate={() => {}}
+      onRefetchVideo={async () => {}}
       onTranscriptClear={() => {}}
       onTranscriptSegmentsUpdate={() => {}}
     />
@@ -75,6 +76,7 @@ describe("TranscriptSection upload", () => {
         retranscribeLanguage="auto"
         onRetranscribeLanguageChange={() => {}}
         onVideoUpdate={() => {}}
+        onRefetchVideo={async () => {}}
         onTranscriptClear={() => {}}
         onTranscriptSegmentsUpdate={() => {}}
       />
@@ -178,6 +180,7 @@ describe("TranscriptSection upload", () => {
       retranscribeLanguage: "auto",
       onRetranscribeLanguageChange: () => {},
       onVideoUpdate: () => {},
+      onRefetchVideo: async () => {},
       onTranscriptClear: () => {},
       onTranscriptSegmentsUpdate,
     };
@@ -235,6 +238,7 @@ describe("TranscriptSection with transcription off", () => {
         retranscribeLanguage="auto"
         onRetranscribeLanguageChange={() => {}}
         onVideoUpdate={() => {}}
+        onRefetchVideo={async () => {}}
         onTranscriptClear={() => {}}
         onTranscriptSegmentsUpdate={() => {}}
       />

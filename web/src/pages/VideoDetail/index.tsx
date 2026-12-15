@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useParams, useNavigate } from "react-router-dom";
 import { apiFetch } from "../../api/client";
 import { useOrganization } from "../../hooks/useOrganization";
@@ -72,6 +72,7 @@ export function VideoDetail() {
   const [playlists, setPlaylists] = useState<PlaylistInfo[]>([]);
   const [playlistSearch, setPlaylistSearch] = useState("");
   const [transcriptSegments, setTranscriptSegments] = useState<TranscriptSegment[]>([]);
+  const captionVersion = useRef(0);
   const [comments, setComments] = useState<Comment[]>([]);
 
   const toast = useToast();
@@ -98,6 +99,7 @@ export function VideoDetail() {
   const [creatingIssue, setCreatingIssue] = useState(false);
 
   useEffect(() => {
+    const version = ++captionVersion.current;
     async function fetchData() {
       try {
         const [found, limitsData, foldersData, tagsData, playlistsData] =
@@ -127,7 +129,9 @@ export function VideoDetail() {
 
           if (found.transcriptStatus === "ready") {
             apiFetch<TranscriptResponse>(`/api/videos/${found.id}/transcript`)
-              .then((data) => setTranscriptSegments(data?.segments ?? []))
+              .then((data) => {
+                if (version === captionVersion.current) setTranscriptSegments(data?.segments ?? []);
+              })
               .catch(() => {});
           }
         }
@@ -183,14 +187,15 @@ export function VideoDetail() {
   }, [issueDropdownOpen]);
 
   async function refetchVideo() {
+    const version = captionVersion.current;
     const found = await apiFetch<Video>(`/api/videos/${id}`);
-    if (found) {
+    if (found && version === captionVersion.current) {
       setVideo(found);
       // The page only loads segments on mount, so pick them up when a
       // transcript finishes while it is open.
       if (found.transcriptStatus === "ready" && video?.transcriptStatus !== "ready") {
         const data = await apiFetch<TranscriptResponse>(`/api/videos/${found.id}/transcript`);
-        setTranscriptSegments(data?.segments ?? []);
+        if (version === captionVersion.current) setTranscriptSegments(data?.segments ?? []);
       }
     }
   }
@@ -792,9 +797,13 @@ export function VideoDetail() {
         transcriptSegments={transcriptSegments}
         retranscribeLanguage={retranscribeLanguage}
         onRetranscribeLanguageChange={setRetranscribeLanguage}
+        onRefetchVideo={refetchVideo}
         onVideoUpdate={setVideo}
         onTranscriptClear={() => setTranscriptSegments([])}
-        onTranscriptSegmentsUpdate={setTranscriptSegments}
+        onTranscriptSegmentsUpdate={(segments) => {
+          captionVersion.current++;
+          setTranscriptSegments(segments);
+        }}
       />
 
       {/* Editing */}
