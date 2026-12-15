@@ -64,12 +64,12 @@ func TestProcessNextSummary_SkipsTrivialTranscript(t *testing.T) {
 
 	mock.ExpectQuery(`UPDATE videos SET summary_status = 'processing'`).
 		WillReturnRows(
-			pgxmock.NewRows([]string{"id", "transcript_json", "language"}).
-				AddRow("vid-1", transcriptJSON, "auto"),
+			pgxmock.NewRows([]string{"id", "transcript_json", "language", "media_version"}).
+				AddRow("vid-1", transcriptJSON, "auto", 2),
 		)
 
 	mock.ExpectExec(`UPDATE videos SET summary_status =`).
-		WithArgs("too_short", "vid-1").
+		WithArgs("too_short", "vid-1", 2).
 		WillReturnResult(pgxmock.NewResult("UPDATE", 1))
 
 	processNextSummary(context.Background(), mock, ai)
@@ -122,8 +122,8 @@ func TestProcessNextSummary_ClaimsAndProcesses(t *testing.T) {
 	// Claim next pending job
 	mock.ExpectQuery(`UPDATE videos SET summary_status = 'processing'`).
 		WillReturnRows(
-			pgxmock.NewRows([]string{"id", "transcript_json", "language"}).
-				AddRow("vid-1", transcriptJSON, "auto"),
+			pgxmock.NewRows([]string{"id", "transcript_json", "language", "media_version"}).
+				AddRow("vid-1", transcriptJSON, "auto", 2),
 		)
 
 	// Save summary result
@@ -132,12 +132,12 @@ func TestProcessNextSummary_ClaimsAndProcesses(t *testing.T) {
 		{Title: "Testing", Start: 10},
 	})
 	mock.ExpectExec(`UPDATE videos SET summary = .+, chapters = .+, summary_status = 'ready'`).
-		WithArgs("A test video.", chaptersOut, "vid-1").
+		WithArgs("A test video.", chaptersOut, "vid-1", 2).
 		WillReturnResult(pgxmock.NewResult("UPDATE", 1))
 
 	// Title suggestion: query current title
-	mock.ExpectQuery(`UPDATE videos SET title_suggested_at = now\(\) WHERE id = \$1 RETURNING title`).
-		WithArgs("vid-1").
+	mock.ExpectQuery(`UPDATE videos SET title_suggested_at = now\(\) WHERE id = \$1 AND media_version = \$2 RETURNING title`).
+		WithArgs("vid-1", 2).
 		WillReturnRows(
 			pgxmock.NewRows([]string{"title"}).
 				AddRow("Recording 2/20/2026 3:45:12 PM"),
@@ -145,7 +145,7 @@ func TestProcessNextSummary_ClaimsAndProcesses(t *testing.T) {
 
 	// Title suggestion: save suggested title
 	mock.ExpectExec(`UPDATE videos SET suggested_title = .+, updated_at = now\(\) WHERE id = \$2`).
-		WithArgs("Hello World Testing Patterns", "vid-1").
+		WithArgs("Hello World Testing Patterns", "vid-1", 2).
 		WillReturnResult(pgxmock.NewResult("UPDATE", 1))
 
 	processNextSummary(context.Background(), mock, ai)
@@ -190,8 +190,8 @@ func TestProcessNextSummary_SkipsTitleForCustomTitle(t *testing.T) {
 	// Claim next pending job
 	mock.ExpectQuery(`UPDATE videos SET summary_status = 'processing'`).
 		WillReturnRows(
-			pgxmock.NewRows([]string{"id", "transcript_json", "language"}).
-				AddRow("vid-1", transcriptJSON, "auto"),
+			pgxmock.NewRows([]string{"id", "transcript_json", "language", "media_version"}).
+				AddRow("vid-1", transcriptJSON, "auto", 2),
 		)
 
 	// Save summary result
@@ -200,12 +200,12 @@ func TestProcessNextSummary_SkipsTitleForCustomTitle(t *testing.T) {
 		{Title: "Testing", Start: 10},
 	})
 	mock.ExpectExec(`UPDATE videos SET summary = .+, chapters = .+, summary_status = 'ready'`).
-		WithArgs("A test video.", chaptersOut, "vid-1").
+		WithArgs("A test video.", chaptersOut, "vid-1", 2).
 		WillReturnResult(pgxmock.NewResult("UPDATE", 1))
 
 	// Title suggestion: query current title — returns custom title, so no GenerateTitle call
-	mock.ExpectQuery(`UPDATE videos SET title_suggested_at = now\(\) WHERE id = \$1 RETURNING title`).
-		WithArgs("vid-1").
+	mock.ExpectQuery(`UPDATE videos SET title_suggested_at = now\(\) WHERE id = \$1 AND media_version = \$2 RETURNING title`).
+		WithArgs("vid-1", 2).
 		WillReturnRows(
 			pgxmock.NewRows([]string{"title"}).
 				AddRow("My Custom Title"),
@@ -231,7 +231,7 @@ func TestProcessNextSummary_NoPendingJobs(t *testing.T) {
 
 	// Claim query returns no rows
 	mock.ExpectQuery(`UPDATE videos SET summary_status = 'processing'`).
-		WillReturnRows(pgxmock.NewRows([]string{"id", "transcript_json", "language"}))
+		WillReturnRows(pgxmock.NewRows([]string{"id", "transcript_json", "language", "media_version"}))
 
 	processNextSummary(context.Background(), mock, nil)
 
@@ -268,13 +268,13 @@ func TestProcessNextSummary_AIFailure(t *testing.T) {
 	// Claim next pending job
 	mock.ExpectQuery(`UPDATE videos SET summary_status = 'processing'`).
 		WillReturnRows(
-			pgxmock.NewRows([]string{"id", "transcript_json", "language"}).
-				AddRow("vid-1", transcriptJSON, "auto"),
+			pgxmock.NewRows([]string{"id", "transcript_json", "language", "media_version"}).
+				AddRow("vid-1", transcriptJSON, "auto", 2),
 		)
 
 	// Mark as failed
 	mock.ExpectExec(`UPDATE videos SET summary_status =`).
-		WithArgs("failed", "vid-1").
+		WithArgs("failed", "vid-1", 2).
 		WillReturnResult(pgxmock.NewResult("UPDATE", 1))
 
 	processNextSummary(context.Background(), mock, ai)

@@ -108,8 +108,9 @@ func replaceWithEdit(ctx context.Context, db database.DBTX, storage ObjectStorag
 
 	// The edit changes the content, so in the same statement it bumps
 	// media_version and drops the thumbnail and transcript made from the old
-	// content (switchFileKey retires their objects). A crash after this
-	// leaves no stale result behind, and the transcript stays queued. #327.
+	// content (switchFileKey retires their objects), along with what the AI
+	// wrote from that transcript. A crash after this leaves no stale result
+	// behind, and the transcript stays queued. #327.
 	// The conversion budget and the capture verdict belong to the file being
 	// replaced and go too; only the webcam note, which is about the
 	// recording, survives. The verdict is recomputed below. #328.
@@ -124,6 +125,9 @@ func replaceWithEdit(ctx context.Context, db database.DBTX, storage ObjectStorag
 		     capture_warning = CASE WHEN position($6 IN COALESCE(capture_warning, '')) > 0 THEN $6 END,
 		     media_version = media_version + 1, thumbnail_key = NULL, thumbnail_attempts = 0, thumbnail_retry_at = NULL,
 		     transcript_key = NULL, transcript_json = NULL, transcript_status = $7, transcript_started_at = NULL,
+		     summary = NULL, chapters = NULL, summary_status = 'none', summary_started_at = NULL,
+		     document = NULL, document_status = 'none', document_started_at = NULL,
+		     suggested_title = NULL,
 		     updated_at = now()
 		 WHERE id = $1 AND file_key = $2 AND status = 'processing'`,
 		videoID, fileKey, newKey, newDuration, info.Size(), webcamDroppedWarning, transcriptStatus,

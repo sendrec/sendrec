@@ -2,12 +2,16 @@ package video
 
 import (
 	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/sendrec/sendrec/internal/database"
 )
 
 // editContent replaces the video's content the way an edit's switch does.
@@ -47,7 +51,9 @@ func TestThumbnailFollowsTheContent(t *testing.T) {
 		during    func(t *testing.T, pool *pgxpool.Pool, videoID string)
 		published bool
 	}{
-		{"edit meanwhile", func(t *testing.T, pool *pgxpool.Pool, id string) { editContent(t, pool, id, "recordings/u/tok.e1.webm") }, false},
+		{"edit meanwhile", func(t *testing.T, pool *pgxpool.Pool, id string) {
+			editContent(t, pool, id, "recordings/u/tok.e1.webm")
+		}, false},
 		{"conversion meanwhile", func(t *testing.T, pool *pgxpool.Pool, id string) { moveKey(t, pool, id, "recordings/u/tok.c1.mp4") }, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -174,5 +180,70 @@ func TestConversionKeepsDerivedResults(t *testing.T) {
 
 	if got := readDerived(t, pool, videoID); str(got.thumb) != thumb || got.version != 0 {
 		t.Errorf("thumbnail %s, version %d; want them unchanged by a conversion", str(got.thumb), got.version)
+	}
+}
+
+const aiFields = `SELECT 1 FROM videos WHERE id = $1 AND summary IS NULL AND chapters IS NULL AND summary_status = 'none'
+	AND document IS NULL AND document_status = 'none' AND suggested_title IS NULL`
+
+// People cut a recording to remove something, so the text the AI wrote from
+// the old content has to go with the transcript.
+func TestEditSwitchClearsAIText(t *testing.T) {
+	pool := accountDB(t)
+	const key = "recordings/u/tok.webm"
+	videoID := seedProcessingVideo(t, pool, key, "video/webm")
+	mustExecDB(t, pool, `UPDATE videos SET summary = 'old', chapters = '[]', summary_status = 'ready',
+		document = 'old', document_status = 'ready', suggested_title = 'old' WHERE id = $1`, videoID)
+	stubEdit(t, "edited")
+
+	TrimVideoAsync(context.Background(), pool, newMemStorage(map[string]string{key: "original"}), videoID, key, "recordings/u/tok.jpg", "video/webm", 2, 6)
+
+	if got := readDerived(t, pool, videoID); got.version != 1 {
+		t.Fatalf("media_version = %d, the edit did not apply", got.version)
+	}
+	if !exists(t, pool, aiFields, videoID) {
+		t.Error("the edited video kept AI text about the removed content")
+	}
+}
+
+// The AI call takes a while. If an edit lands meanwhile, its answer describes
+// content that is gone, whether the call succeeds or fails.
+func TestAITextFollowsTheContent(t *testing.T) {
+	for _, tc := range []struct {
+		name, seed string
+		run        func(context.Context, database.DBTX, *AIClient)
+	}{
+		{"summary", `summary_status = 'pending'`, processNextSummary},
+		{"document", `document_status = 'pending'`, processNextDocument},
+		{"title", `summary_status = 'ready', title = 'Untitled Recording'`, processNextTitleSuggestion},
+	} {
+		for _, fails := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/fails=%v", tc.name, fails), func(t *testing.T) {
+				pool := accountDB(t)
+				videoID := seedReadyVideo(t, pool, "recordings/u/tok.webm", "video/webm")
+				mustExecDB(t, pool, `UPDATE videos SET `+tc.seed+`, transcript_json = '[{"start":0,"end":1,"text":"a"},{"start":1,"end":2,"text":"b"}]' WHERE id = $1`, videoID)
+				called := false
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					called = true
+					editContent(t, pool, videoID, "recordings/u/tok.e1.webm")
+					mustExecDB(t, pool, `UPDATE videos SET transcript_json = NULL, summary_status = 'none', document_status = 'none' WHERE id = $1`, videoID)
+					if fails {
+						http.Error(w, "down", http.StatusInternalServerError)
+						return
+					}
+					_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"summary\":\"stale\",\"chapters\":[]}"}}]}`))
+				}))
+				defer srv.Close()
+
+				tc.run(context.Background(), pool, NewAIClient(srv.URL, "key", "model", 0))
+
+				if !called {
+					t.Fatal("the AI was never called")
+				}
+				if !exists(t, pool, aiFields, videoID) {
+					t.Error("the job wrote over the edited video")
+				}
+			})
+		}
 	}
 }
