@@ -244,42 +244,34 @@ func (h *Handler) BatchSetTags(w http.ResponseWriter, r *http.Request) {
 	if orgID != "" {
 		role := auth.OrgRoleFromContext(r.Context())
 		if organization.IsAdminOrOwner(role) {
-			verifyQuery = `SELECT COUNT(*) FROM videos WHERE id = ANY($1) AND organization_id = $2 AND status != 'deleted'`
+			verifyQuery = `SELECT id::text FROM videos WHERE id = ANY($1) AND organization_id = $2 AND status != 'deleted'`
 			verifyArgs = []any{req.VideoIDs, orgID}
 		} else {
-			verifyQuery = `SELECT COUNT(*) FROM videos WHERE id = ANY($1) AND user_id = $2 AND organization_id = $3 AND status != 'deleted'`
+			verifyQuery = `SELECT id::text FROM videos WHERE id = ANY($1) AND user_id = $2 AND organization_id = $3 AND status != 'deleted'`
 			verifyArgs = []any{req.VideoIDs, userID, orgID}
 		}
 	} else {
-		verifyQuery = `SELECT COUNT(*) FROM videos WHERE id = ANY($1) AND user_id = $2 AND status != 'deleted'`
+		verifyQuery = `SELECT id::text FROM videos WHERE id = ANY($1) AND user_id = $2 AND status != 'deleted'`
 		verifyArgs = []any{req.VideoIDs, userID}
 	}
 
-	var videoCount int
-	err := h.db.QueryRow(r.Context(), verifyQuery, verifyArgs...).Scan(&videoCount)
+	videoIDs, err := h.queryStrings(r.Context(), verifyQuery, verifyArgs...)
 	if err != nil {
 		httputil.WriteError(w, http.StatusInternalServerError, "failed to verify videos")
 		return
 	}
 
-	for _, videoID := range req.VideoIDs {
-		if _, err := h.db.Exec(r.Context(),
-			`DELETE FROM video_tags WHERE video_id = $1`,
-			videoID,
-		); err != nil {
-			httputil.WriteError(w, http.StatusInternalServerError, "failed to update video tags")
-			return
-		}
-
-		for _, tagID := range req.TagIDs {
-			if _, err := h.db.Exec(r.Context(),
-				`INSERT INTO video_tags (video_id, tag_id) VALUES ($1, $2)`,
-				videoID, tagID,
-			); err != nil {
-				httputil.WriteError(w, http.StatusInternalServerError, "failed to update video tags")
-				return
-			}
-		}
+	if _, err := h.db.Exec(r.Context(),
+		`WITH removed AS (
+		     DELETE FROM video_tags WHERE video_id = ANY($1::uuid[]) AND tag_id <> ALL($2::uuid[])
+		 )
+		 INSERT INTO video_tags (video_id, tag_id)
+		 SELECT v, t FROM unnest($1::uuid[]) AS v CROSS JOIN unnest($2::uuid[]) AS t
+		 ON CONFLICT DO NOTHING`,
+		videoIDs, req.TagIDs,
+	); err != nil {
+		httputil.WriteError(w, http.StatusInternalServerError, "failed to update video tags")
+		return
 	}
 
 	w.WriteHeader(http.StatusNoContent)
