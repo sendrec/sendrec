@@ -1,5 +1,5 @@
 import { type FormEvent, useState } from "react";
-import { apiFetch } from "../../api/client";
+import { ApiError, apiFetch } from "../../api/client";
 import { useTheme } from "../../hooks/useTheme";
 import { useUnsavedChanges } from "../../hooks/useUnsavedChanges";
 import { TRANSCRIPTION_LANGUAGES } from "../../constants/languages";
@@ -28,7 +28,7 @@ export function ProfileSection({
   const [nameMessage, setNameMessage] = useState("");
   const [nameError, setNameError] = useState("");
   const [savingName, setSavingName] = useState(false);
-  const [autoTranscribe, setAutoTranscribe] = useState(profile.autoTranscribeNewVideos ?? true);
+  const [autoTranscribe, setAutoTranscribe] = useState<boolean | null>(profile.autoTranscribeNewVideos ?? null);
   const [savingAutoTranscribe, setSavingAutoTranscribe] = useState(false);
   const [autoTranscribeError, setAutoTranscribeError] = useState("");
   const [transcriptionLanguage, setTranscriptionLanguage] = useState(initialTranscriptionLanguage);
@@ -88,8 +88,20 @@ export function ProfileSection({
         body: JSON.stringify({ autoTranscribeNewVideos: enabled }),
       });
     } catch (err) {
-      setAutoTranscribe(previous);
-      setAutoTranscribeError(err instanceof Error ? err.message : "Could not save your transcription preference.");
+      if (err instanceof ApiError && [400, 401, 403].includes(err.status)) {
+        setAutoTranscribe(previous);
+        setAutoTranscribeError(err.message);
+        return;
+      }
+      // The write may have committed before the response was lost.
+      const refreshed = await apiFetch<UserProfile>("/api/user", { cache: "no-store" }).catch(() => undefined);
+      const saved = refreshed?.autoTranscribeNewVideos;
+      setAutoTranscribe(saved ?? null);
+      if (saved === undefined) {
+        setAutoTranscribeError("Couldn't confirm your transcription preference. Reload Settings to check it.");
+      } else if (saved !== enabled) {
+        setAutoTranscribeError(err instanceof Error ? err.message : "Could not save your transcription preference.");
+      }
     } finally {
       setSavingAutoTranscribe(false);
     }
@@ -210,13 +222,14 @@ export function ProfileSection({
           <p className="card-description">
             Configure transcription and audio processing for new recordings.
           </p>
-          {transcriptionEnabled && (
+          {transcriptionEnabled && profile.autoTranscribeNewVideos !== undefined && (
             <div className="form-field">
               <label className="form-label">
                 <input
                   type="checkbox"
-                  checked={autoTranscribe}
-                  disabled={savingAutoTranscribe}
+                  checked={autoTranscribe === true}
+                  ref={(input) => { if (input) input.indeterminate = autoTranscribe === null; }}
+                  disabled={savingAutoTranscribe || autoTranscribe === null}
                   aria-describedby="auto-transcribe-hint"
                   onChange={(e) => handleAutoTranscribeChange(e.target.checked)}
                 />

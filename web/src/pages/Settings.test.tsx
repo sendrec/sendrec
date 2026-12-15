@@ -5,6 +5,7 @@ import { MemoryRouter } from "react-router-dom";
 import { Settings } from "./Settings";
 import { expectNoA11yViolations } from "../test-utils/a11y";
 import { setCurrentOrgId } from "../api/orgContext";
+import { ApiError } from "../api/client";
 
 const mockApiFetch = vi.fn();
 
@@ -14,7 +15,8 @@ vi.mock("../hooks/useOrganization", () => ({
   useOrganization: () => ({ orgs: [], selectedOrg: null, selectedOrgId: null, loading: false }),
 }));
 
-vi.mock("../api/client", () => ({
+vi.mock("../api/client", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../api/client")>(),
   apiFetch: (...args: unknown[]) => mockApiFetch(...args),
 }));
 
@@ -82,8 +84,10 @@ describe("Settings", () => {
     expect(mockApiFetch).toHaveBeenCalledWith("/api/user", {
       method: "PATCH", body: JSON.stringify({ autoTranscribeNewVideos: true }),
     });
-    rejectSave(new Error("Service unavailable"));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Service unavailable");
+    const profileReads = () => mockApiFetch.mock.calls.filter(([path, options]) => path === "/api/user" && !options?.method).length;
+    rejectSave(new ApiError(400, "Invalid preference"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Invalid preference");
+    expect(profileReads()).toBe(1);
     expect(control).not.toBeChecked();
     expect(control).toBeEnabled();
     mockApiFetch.mockResolvedValueOnce({ message: "Settings updated" });
@@ -108,6 +112,53 @@ describe("Settings", () => {
       method: "PATCH", body: JSON.stringify({ autoTranscribeNewVideos: false }),
     });
     expect(control).not.toBeChecked();
+  });
+
+  it.each([true, false])("reads back the saved preference after losing the response (initially %s)", async (initial) => {
+    let saved = initial;
+    mockApiFetch.mockImplementation(async (path: string, options?: RequestInit) => {
+      if (options?.method === "PATCH") {
+        saved = JSON.parse(String(options.body)).autoTranscribeNewVideos;
+        throw new TypeError("Connection lost after save");
+      }
+      if (path === "/api/user") return { name: "Alice", email: "alice@example.com", autoTranscribeNewVideos: saved };
+      if (path === "/api/videos/limits") return { transcriptionEnabled: true };
+      return null;
+    });
+    renderSettings();
+    const control = await screen.findByRole("checkbox", { name: "Automatically transcribe new videos" });
+    await userEvent.click(control);
+    await waitFor(() => expect(control).toBeEnabled());
+    expect(saved).toBe(!initial);
+    expect(control).toHaveProperty("checked", saved);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("shows an unknown preference when both saving and reading it back fail", async () => {
+    let offline = false;
+    mockApiFetch.mockImplementation(async (path: string) => {
+      if (offline) throw new TypeError("Offline");
+      if (path === "/api/user") return { name: "Alice", email: "alice@example.com", autoTranscribeNewVideos: false };
+      if (path === "/api/videos/limits") return { transcriptionEnabled: true };
+      return null;
+    });
+    renderSettings();
+    const control = await screen.findByRole("checkbox", { name: "Automatically transcribe new videos" });
+    offline = true;
+    await userEvent.click(control);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/couldn.t confirm/i);
+    expect(control).toBePartiallyChecked();
+  });
+
+  it("omits the opt-out when an older server returns a profile without the preference", async () => {
+    mockApiFetch.mockImplementation(async (path: string) => {
+      if (path === "/api/user") return { name: "Alice", email: "alice@example.com" };
+      if (path === "/api/videos/limits") return { transcriptionEnabled: true };
+      return null;
+    });
+    renderSettings();
+    await screen.findByDisplayValue("alice@example.com");
+    expect(screen.queryByRole("checkbox", { name: "Automatically transcribe new videos" })).not.toBeInTheDocument();
   });
 
   function mockSettingsApi(failing: string[]) {
