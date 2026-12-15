@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/sendrec/sendrec/internal/database"
 	"github.com/sendrec/sendrec/internal/httputil"
@@ -688,6 +689,8 @@ func (h *Handler) ResendConfirmation(w http.ResponseWriter, r *http.Request) {
 }
 
 type userResponse struct {
+	ID                      string `json:"id"`
+	AutoTranscribeRevision  int64  `json:"autoTranscribeRevision"`
 	AutoTranscribeNewVideos bool   `json:"autoTranscribeNewVideos"`
 	Name                    string `json:"name"`
 	Email                   string `json:"email"`
@@ -699,10 +702,10 @@ type userResponse struct {
 func (h *Handler) GetUser(w http.ResponseWriter, r *http.Request) {
 	userID := UserIDFromContext(r.Context())
 
-	var resp userResponse
+	resp := userResponse{ID: userID}
 	err := h.db.QueryRow(r.Context(),
-		"SELECT name, email, transcription_language, noise_reduction, retention_days, auto_transcribe FROM users WHERE id = $1", userID,
-	).Scan(&resp.Name, &resp.Email, &resp.TranscriptionLanguage, &resp.NoiseReduction, &resp.RetentionDays, &resp.AutoTranscribeNewVideos)
+		"SELECT name, email, transcription_language, noise_reduction, retention_days, auto_transcribe, auto_transcribe_revision FROM users WHERE id = $1", userID,
+	).Scan(&resp.Name, &resp.Email, &resp.TranscriptionLanguage, &resp.NoiseReduction, &resp.RetentionDays, &resp.AutoTranscribeNewVideos, &resp.AutoTranscribeRevision)
 	if err != nil {
 		httputil.WriteError(w, http.StatusNotFound, "user not found")
 		return
@@ -719,6 +722,38 @@ type updateUserRequest struct {
 	TranscriptionLanguage   string `json:"transcriptionLanguage"`
 	NoiseReduction          *bool  `json:"noiseReduction"`
 	RetentionDays           *int   `json:"retentionDays"`
+}
+
+// A separate route prevents older servers from silently accepting a conditional save as unconditional.
+func (h *Handler) UpdateTranscriptionPreference(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		UserID   string `json:"userId"`
+		Revision *int64 `json:"autoTranscribeRevision"`
+		Enabled  *bool  `json:"autoTranscribeNewVideos"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.UserID == "" || req.Revision == nil || *req.Revision < 0 || req.Enabled == nil {
+		httputil.WriteError(w, http.StatusBadRequest, "a user ID, revision and transcription preference are required")
+		return
+	}
+	if req.UserID != UserIDFromContext(r.Context()) {
+		httputil.WriteError(w, http.StatusForbidden, "the signed-in account has changed")
+		return
+	}
+	var revision int64
+	err := h.db.QueryRow(r.Context(),
+		`UPDATE users SET auto_transcribe=$1, auto_transcribe_revision=auto_transcribe_revision+1, updated_at=now()
+		 WHERE id=$2 AND auto_transcribe_revision=$3 RETURNING auto_transcribe_revision`,
+		*req.Enabled, req.UserID, *req.Revision,
+	).Scan(&revision)
+	if errors.Is(err, pgx.ErrNoRows) {
+		httputil.WriteError(w, http.StatusConflict, "the transcription preference has changed")
+		return
+	}
+	if err != nil {
+		httputil.WriteError(w, http.StatusInternalServerError, "failed to save transcription preference")
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{"autoTranscribeRevision": revision, "autoTranscribeNewVideos": *req.Enabled})
 }
 
 func (h *Handler) UpdateUser(w http.ResponseWriter, r *http.Request) {

@@ -117,7 +117,7 @@ export function Settings() {
 
       // Only the profile is essential. Every other request may fail on its
       // own without keeping the account controls out of reach.
-      const result = await apiFetch<UserProfile>("/api/user").catch(() => undefined);
+      const result = await apiFetch<UserProfile>("/api/user", { cache: "no-store" }).catch(() => undefined);
       if (!result) {
         setLoadFailed(true);
         return;

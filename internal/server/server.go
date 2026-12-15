@@ -381,6 +381,7 @@ func (s *Server) routes() {
 			r.Use(maxBodySize(64 * 1024))
 			r.Get("/", s.authHandler.GetUser)
 			r.Patch("/", s.authHandler.UpdateUser)
+			r.Patch("/transcription-preference", s.authHandler.UpdateTranscriptionPreference)
 			if s.videoHandler != nil {
 				r.Delete("/", s.videoHandler.DeleteAccount)
 			}

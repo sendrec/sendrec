@@ -139,8 +139,16 @@ components:
 
     UserResponse:
       type: object
-      required: [name, email, autoTranscribeNewVideos]
+      required: [id, name, email, autoTranscribeNewVideos, autoTranscribeRevision]
       properties:
+        id:
+          type: string
+          format: uuid
+        autoTranscribeRevision:
+          type: integer
+          format: int64
+          minimum: 0
+          description: The current revision of the account's automatic transcription preference.
         autoTranscribeNewVideos:
           type: boolean
           description: Automatically transcribe newly created recordings and uploads when supported by the server.
@@ -2060,6 +2068,54 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
+
+  /api/user/transcription-preference:
+    patch:
+      tags: [User]
+      summary: Update automatic transcription at an expected revision
+      description: Bind a save to the account and revision returned by the profile. A successful write consumes that revision, including when the value is unchanged. Read the profile again after a conflict.
+      operationId: updateTranscriptionPreference
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [userId, autoTranscribeNewVideos, autoTranscribeRevision]
+              properties:
+                userId:
+                  type: string
+                  format: uuid
+                autoTranscribeNewVideos:
+                  type: boolean
+                autoTranscribeRevision:
+                  type: integer
+                  format: int64
+                  minimum: 0
+      responses:
+        "200":
+          description: Saved preference and its new revision
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [autoTranscribeNewVideos, autoTranscribeRevision]
+                properties:
+                  autoTranscribeNewVideos:
+                    type: boolean
+                  autoTranscribeRevision:
+                    type: integer
+                    format: int64
+        "400":
+          description: Missing or invalid preference or revision
+        "401":
+          description: Unauthorized
+        "403":
+          description: Account differs from the authenticated user
+        "409":
+          description: Revision is no longer current
 
   /api/settings/notifications:
     get:

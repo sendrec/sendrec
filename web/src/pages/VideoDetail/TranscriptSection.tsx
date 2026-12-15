@@ -17,6 +17,7 @@ interface TranscriptSectionProps {
   retranscribeLanguage: string;
   onRetranscribeLanguageChange: (language: string) => void;
   onVideoUpdate: (updater: (prev: Video | null) => Video | null) => void;
+  onRefetchVideo: () => Promise<void>;
   onTranscriptClear: () => void;
   onTranscriptSegmentsUpdate: (segments: TranscriptSegment[]) => void;
 }
@@ -29,31 +30,49 @@ export function TranscriptSection({
   retranscribeLanguage,
   onRetranscribeLanguageChange,
   onVideoUpdate,
+  onRefetchVideo,
   onTranscriptClear,
   onTranscriptSegmentsUpdate,
 }: TranscriptSectionProps) {
   const toast = useToast();
-  const [showDocumentModal, setShowDocumentModal] = useState(false);
   const [documentContent, setDocumentContent] = useState<string | null>(null);
+  const captionVersion = useRef(0);
   const [uploadingTranscript, setUploadingTranscript] = useState(false);
   const uploadInputRef = useRef<HTMLInputElement>(null);
   const currentVideoId = useRef(video.id);
   currentVideoId.current = video.id;
 
-  async function retranscribe() {
-    const body =
-      retranscribeLanguage !== "auto"
-        ? { language: retranscribeLanguage }
-        : undefined;
-    await apiFetch(`/api/videos/${video.id}/retranscribe`, {
+  async function queueJob(
+    endpoint: string,
+    status: "transcriptStatus" | "summaryStatus" | "documentStatus",
+    message: string,
+    body?: { language: string },
+  ) {
+    const version = captionVersion.current;
+    await apiFetch(`/api/videos/${video.id}/${endpoint}`, {
       method: "POST",
       ...(body && { body: JSON.stringify(body) }),
     });
+    if (video.id !== currentVideoId.current) return;
+    if (version !== captionVersion.current) {
+      // Only the server knows whether it queued this job before or after the upload.
+      try {
+        await onRefetchVideo();
+      } catch {
+        toast.show("Reload to check the latest job status.");
+      }
+      return;
+    }
     onVideoUpdate((prev) =>
-      prev ? { ...prev, transcriptStatus: "pending" } : prev,
+      prev ? { ...prev, [status]: "pending" } : prev,
     );
-    onTranscriptClear();
-    toast.show("Transcription queued");
+    if (status === "transcriptStatus") onTranscriptClear();
+    toast.show(message);
+  }
+
+  function retranscribe() {
+    const body = retranscribeLanguage === "auto" ? undefined : { language: retranscribeLanguage };
+    return queueJob("retranscribe", "transcriptStatus", "Transcription queued", body);
   }
 
   async function uploadTranscript(file: File) {
@@ -68,11 +87,13 @@ export function TranscriptSection({
       );
       // The user may have navigated to another video while the upload was in
       // flight; only apply the result if this is still the shown video.
-      // The user may have navigated to another video while the upload was in
-      // flight; only apply the result if this is still the shown video.
       if (currentVideoId.current !== uploadVideoId) return;
+      captionVersion.current++;
+      setDocumentContent(null);
       onVideoUpdate((prev) =>
-        prev ? { ...prev, transcriptStatus: "ready" } : prev,
+        prev?.id === uploadVideoId
+          ? { ...prev, transcriptStatus: "ready", summaryStatus: "none", documentStatus: "none", document: undefined, suggestedTitle: null }
+          : prev,
       );
       onTranscriptSegmentsUpdate(data?.segments ?? []);
       toast.show("Transcript uploaded");
@@ -96,32 +117,22 @@ export function TranscriptSection({
     }
   }
 
-  async function summarize() {
-    await apiFetch(`/api/videos/${video.id}/summarize`, { method: "POST" });
-    onVideoUpdate((prev) =>
-      prev ? { ...prev, summaryStatus: "pending" } : prev,
-    );
-    toast.show("Summary queued");
+  function summarize() {
+    return queueJob("summarize", "summaryStatus", "Summary queued");
   }
 
   async function viewDocument() {
+    const version = captionVersion.current;
     const data = await apiFetch<{ document?: string }>(
       `/api/watch/${video.shareToken}`,
     );
-    if (data?.document) {
+    if (data?.document && version === captionVersion.current && video.id === currentVideoId.current) {
       setDocumentContent(data.document);
-      setShowDocumentModal(true);
     }
   }
 
-  async function generateDocument() {
-    await apiFetch(`/api/videos/${video.id}/generate-document`, {
-      method: "POST",
-    });
-    onVideoUpdate((prev) =>
-      prev ? { ...prev, documentStatus: "pending" } : prev,
-    );
-    toast.show("Document generation queued");
+  function generateDocument() {
+    return queueJob("generate-document", "documentStatus", "Document generation queued");
   }
 
   return (
@@ -307,13 +318,10 @@ export function TranscriptSection({
       </div>
 
       {/* Document Modal */}
-      {showDocumentModal && documentContent && (
+      {documentContent && video.documentStatus === "ready" && (
         <DocumentModal
           document={documentContent}
-          onClose={() => {
-            setShowDocumentModal(false);
-            setDocumentContent(null);
-          }}
+          onClose={() => setDocumentContent(null)}
         />
       )}
 

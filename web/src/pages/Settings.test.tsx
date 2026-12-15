@@ -32,6 +32,7 @@ describe("Settings", () => {
   beforeEach(() => {
     mockApiFetch.mockReset();
     localStorage.clear();
+    sessionStorage.clear();
     window.matchMedia = vi.fn().mockReturnValue({
       matches: true,
       addEventListener: vi.fn(),
@@ -70,7 +71,7 @@ describe("Settings", () => {
     let rejectSave!: (error: Error) => void;
     mockApiFetch.mockImplementation((path: string, options?: { method?: string }) => {
       if (options?.method === "PATCH") return new Promise((_, reject) => { rejectSave = reject; });
-      if (path === "/api/user") return Promise.resolve({ name: "Alice", email: "alice@example.com", autoTranscribeNewVideos: false });
+      if (path === "/api/user") return Promise.resolve({ id: "alice", name: "Alice", email: "alice@example.com", autoTranscribeNewVideos: false, autoTranscribeRevision: 7 });
       if (path === "/api/videos/limits") return Promise.resolve({ transcriptionEnabled: true });
       return Promise.resolve(null);
     });
@@ -81,8 +82,8 @@ describe("Settings", () => {
     await userEvent.keyboard("[Space]");
     expect(control).toBeChecked();
     expect(control).toBeDisabled();
-    expect(mockApiFetch).toHaveBeenCalledWith("/api/user", {
-      method: "PATCH", body: JSON.stringify({ autoTranscribeNewVideos: true }),
+    expect(mockApiFetch).toHaveBeenCalledWith("/api/user/transcription-preference", {
+      method: "PATCH", body: JSON.stringify({ userId: "alice", autoTranscribeNewVideos: true, autoTranscribeRevision: 7 }),
     });
     const profileReads = () => mockApiFetch.mock.calls.filter(([path, options]) => path === "/api/user" && !options?.method).length;
     rejectSave(new ApiError(400, "Invalid preference"));
@@ -90,7 +91,7 @@ describe("Settings", () => {
     expect(profileReads()).toBe(1);
     expect(control).not.toBeChecked();
     expect(control).toBeEnabled();
-    mockApiFetch.mockResolvedValueOnce({ message: "Settings updated" });
+    mockApiFetch.mockResolvedValueOnce({ autoTranscribeNewVideos: true, autoTranscribeRevision: 8 });
     await userEvent.click(control);
     expect(control).toBeChecked();
     expect(control).toBeEnabled();
@@ -99,7 +100,8 @@ describe("Settings", () => {
 
   it("saves an opt-out from the loaded audio settings", async () => {
     mockApiFetch.mockImplementation(async (path: string) => {
-      if (path === "/api/user") return { name: "Alice", email: "alice@example.com", autoTranscribeNewVideos: true };
+      if (path === "/api/user") return { id: "alice", name: "Alice", email: "alice@example.com", autoTranscribeNewVideos: true, autoTranscribeRevision: 0 };
+      if (path === "/api/user/transcription-preference") return { autoTranscribeNewVideos: false, autoTranscribeRevision: 1 };
       if (path === "/api/videos/limits") return { transcriptionEnabled: true };
       return null;
     });
@@ -108,8 +110,8 @@ describe("Settings", () => {
     expect(control).toBeChecked();
     await expectNoA11yViolations(container);
     await userEvent.click(control);
-    expect(mockApiFetch).toHaveBeenLastCalledWith("/api/user", {
-      method: "PATCH", body: JSON.stringify({ autoTranscribeNewVideos: false }),
+    expect(mockApiFetch).toHaveBeenLastCalledWith("/api/user/transcription-preference", {
+      method: "PATCH", body: JSON.stringify({ userId: "alice", autoTranscribeNewVideos: false, autoTranscribeRevision: 0 }),
     });
     expect(control).not.toBeChecked();
   });
@@ -121,7 +123,7 @@ describe("Settings", () => {
         saved = JSON.parse(String(options.body)).autoTranscribeNewVideos;
         throw new TypeError("Connection lost after save");
       }
-      if (path === "/api/user") return { name: "Alice", email: "alice@example.com", autoTranscribeNewVideos: saved };
+      if (path === "/api/user") return { id: "alice", name: "Alice", email: "alice@example.com", autoTranscribeNewVideos: saved, autoTranscribeRevision: saved === initial ? 0 : 1 };
       if (path === "/api/videos/limits") return { transcriptionEnabled: true };
       return null;
     });
@@ -134,11 +136,39 @@ describe("Settings", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
+  it.each([true, false])("keeps a timed-out save unconfirmed if the read precedes the commit (initially %s)", async (initial) => {
+    let saved = initial;
+    let commit!: () => void;
+    mockApiFetch.mockImplementation(async (path: string, options?: RequestInit) => {
+      if (options?.method === "PATCH") {
+        const requested = JSON.parse(String(options.body)).autoTranscribeNewVideos;
+        commit = () => { saved = requested; };
+        throw new ApiError(504, "Gateway timeout");
+      }
+      if (path === "/api/user") return { id: "alice", name: "Alice", email: "alice@example.com", autoTranscribeNewVideos: saved, autoTranscribeRevision: saved === initial ? 0 : 1 };
+      if (path === "/api/videos/limits") return { transcriptionEnabled: true };
+      return null;
+    });
+    const settings = renderSettings();
+    const label = { name: "Automatically transcribe new videos" };
+    const control = await screen.findByRole("checkbox", label);
+    await userEvent.click(control);
+    expect(mockApiFetch.mock.calls.filter(([path, opts]) => path === "/api/user" && opts?.cache === "no-store")).toHaveLength(2);
+    commit();
+    expect(control).toBePartiallyChecked();
+    expect(control).toBeDisabled();
+    expect(screen.getByRole("alert")).toHaveTextContent(/couldn.t confirm/i);
+
+    settings.unmount();
+    renderSettings();
+    expect(await screen.findByRole("checkbox", label)).toHaveProperty("checked", !initial);
+  });
+
   it("shows an unknown preference when both saving and reading it back fail", async () => {
     let offline = false;
     mockApiFetch.mockImplementation(async (path: string) => {
       if (offline) throw new TypeError("Offline");
-      if (path === "/api/user") return { name: "Alice", email: "alice@example.com", autoTranscribeNewVideos: false };
+      if (path === "/api/user") return { id: "alice", name: "Alice", email: "alice@example.com", autoTranscribeNewVideos: false, autoTranscribeRevision: 0 };
       if (path === "/api/videos/limits") return { transcriptionEnabled: true };
       return null;
     });
@@ -159,6 +189,43 @@ describe("Settings", () => {
     renderSettings();
     await screen.findByDisplayValue("alice@example.com");
     expect(screen.queryByRole("checkbox", { name: "Automatically transcribe new videos" })).not.toBeInTheDocument();
+  });
+
+  it.each([true, false])("retries the same revision when reloaded before a timed-out commit (initially %s)", async (initial) => {
+    let saved = initial;
+    let revision = 0;
+    const writes: (() => boolean)[] = [];
+    mockApiFetch.mockImplementation(async (path: string, options?: RequestInit) => {
+      if (options?.method === "PATCH") {
+        const request = JSON.parse(String(options.body));
+        const write = () => {
+          if (request.autoTranscribeRevision !== revision) return false;
+          saved = request.autoTranscribeNewVideos;
+          revision++;
+          return true;
+        };
+        writes.push(write);
+        if (writes.length === 1) throw new ApiError(504, "Gateway timeout");
+        expect(write()).toBe(true);
+        return { autoTranscribeRevision: revision, autoTranscribeNewVideos: saved };
+      }
+      if (path === "/api/user") return { id: "alice", email: "alice@example.test", name: "Alice", autoTranscribeRevision: revision, autoTranscribeNewVideos: saved };
+      if (path === "/api/videos/limits") return { transcriptionEnabled: true };
+      return null;
+    });
+    const page = renderSettings();
+    const label = { name: "Automatically transcribe new videos" };
+    await userEvent.click(await screen.findByRole("checkbox", label));
+    await screen.findByRole("alert");
+    page.unmount();
+    renderSettings();
+    const recovered = await screen.findByRole("checkbox", label);
+    await waitFor(() => expect(writes).toHaveLength(2));
+    expect(recovered).toBeEnabled();
+    expect(recovered).toHaveProperty("checked", !initial);
+    expect(writes[0]()).toBe(false);
+    expect(revision).toBe(1);
+    expect(saved).toBe(!initial);
   });
 
   function mockSettingsApi(failing: string[]) {

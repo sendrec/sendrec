@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 
 	"github.com/sendrec/sendrec/internal/database"
 )
@@ -19,6 +20,12 @@ type TranscriptSegment struct {
 	Text    string  `json:"text"`
 	Speaker string  `json:"speaker,omitempty"`
 }
+
+// These fields describe one published transcript. Its publisher separately
+// decides whether to queue a summary for the new captions.
+const clearCaptionDerivedFields = `summary = NULL, chapters = NULL, summary_started_at = NULL,
+	document = NULL, document_status = 'none', document_started_at = NULL,
+	suggested_title = NULL, title_suggested_at = NULL`
 
 func transcriptFileKey(userID, shareToken string) string {
 	return fmt.Sprintf("recordings/%s/%s.vtt", userID, shareToken)
@@ -116,39 +123,33 @@ func segmentsToVTT(segments []TranscriptSegment) string {
 	return b.String()
 }
 
-func processTranscription(ctx context.Context, db database.DBTX, storage ObjectStorage, transcriber Transcriber, videoID, fileKey string, version int, userID, shareToken, language string, aiEnabled bool) {
+func processTranscription(workerCtx context.Context, db database.DBTX, storage ObjectStorage, transcriber Transcriber, videoID, fileKey string, version int, startedAt time.Time, userID, shareToken, language string, aiEnabled bool) {
+	// Use the worker context so even a timed-out job can release its own claim.
+	finish := func(status string) {
+		if _, err := db.Exec(workerCtx,
+			`UPDATE videos SET transcript_status = $4, transcript_started_at = NULL, updated_at = now()
+			 WHERE id = $1 AND media_version = $2 AND transcript_started_at = $3
+			   AND transcript_status = 'processing' AND status != 'deleted'`,
+			videoID, version, startedAt, status,
+		); err != nil {
+			slog.Error("transcribe: failed to update status", "video_id", videoID, "status", status, "error", err)
+		}
+	}
 	if !isTranscriptionAvailable(transcriber) {
 		slog.Warn("transcribe: transcription not available, marking as failed", "video_id", videoID)
-		if _, err := db.Exec(ctx,
-			`UPDATE videos SET transcript_status = 'failed', transcript_started_at = NULL, updated_at = now() WHERE id = $1 AND media_version = $2`,
-			videoID, version,
-		); err != nil {
-			slog.Error("transcribe: failed to set failed status", "video_id", videoID, "error", err)
-		}
+		finish("failed")
 		return
 	}
 
 	slog.Info("transcribe: starting", "video_id", videoID, "language", language, "provider", transcriber.Name())
 
-	// The failure is recorded on the worker's context, not the job's: a job
-	// that ran out of time still has to say so. BG-07.
-	workerCtx := ctx
-	ctx, cancel := context.WithTimeout(ctx, transcriptionJobTimeout)
+	ctx, cancel := context.WithTimeout(workerCtx, transcriptionJobTimeout)
 	defer cancel()
-
-	setFailed := func() {
-		if _, err := db.Exec(workerCtx,
-			`UPDATE videos SET transcript_status = 'failed', transcript_started_at = NULL, updated_at = now() WHERE id = $1 AND media_version = $2`,
-			videoID, version,
-		); err != nil {
-			slog.Error("transcribe: failed to set failed status", "video_id", videoID, "error", err)
-		}
-	}
 
 	tmpVideo, err := os.CreateTemp("", "sendrec-transcribe-*.webm")
 	if err != nil {
 		slog.Error("transcribe: failed to create temp video file", "error", err)
-		setFailed()
+		finish("failed")
 		return
 	}
 	tmpVideoPath := tmpVideo.Name()
@@ -157,14 +158,14 @@ func processTranscription(ctx context.Context, db database.DBTX, storage ObjectS
 
 	if err := storage.DownloadToFile(ctx, fileKey, tmpVideoPath); err != nil {
 		slog.Error("transcribe: failed to download video", "video_id", videoID, "error", err)
-		setFailed()
+		finish("failed")
 		return
 	}
 
 	tmpAudio, err := os.CreateTemp("", "sendrec-transcribe-*.wav")
 	if err != nil {
 		slog.Error("transcribe: failed to create temp audio file", "error", err)
-		setFailed()
+		finish("failed")
 		return
 	}
 	tmpAudioPath := tmpAudio.Name()
@@ -174,16 +175,11 @@ func processTranscription(ctx context.Context, db database.DBTX, storage ObjectS
 	if err := extractAudioAt(ctx, tmpVideoPath, tmpAudioPath); err != nil {
 		if errors.Is(err, errNoAudio) {
 			slog.Info("transcribe: video has no audio stream", "video_id", videoID)
-			if _, dbErr := db.Exec(ctx,
-				`UPDATE videos SET transcript_status = 'no_audio', transcript_started_at = NULL, updated_at = now() WHERE id = $1 AND media_version = $2`,
-				videoID, version,
-			); dbErr != nil {
-				slog.Error("transcribe: failed to set no_audio status", "video_id", videoID, "error", dbErr)
-			}
+			finish("no_audio")
 			return
 		}
 		slog.Error("transcribe: audio extraction failed", "video_id", videoID, "error", err)
-		setFailed()
+		finish("failed")
 		return
 	}
 
@@ -191,16 +187,11 @@ func processTranscription(ctx context.Context, db database.DBTX, storage ObjectS
 	if err != nil {
 		if errors.Is(err, ErrNoAudio) {
 			slog.Info("transcribe: provider reported no speech", "video_id", videoID)
-			if _, dbErr := db.Exec(ctx,
-				`UPDATE videos SET transcript_status = 'no_audio', transcript_started_at = NULL, updated_at = now() WHERE id = $1 AND media_version = $2`,
-				videoID, version,
-			); dbErr != nil {
-				slog.Error("transcribe: failed to set no_audio status", "video_id", videoID, "error", dbErr)
-			}
+			finish("no_audio")
 			return
 		}
 		slog.Error("transcribe: provider failed", "video_id", videoID, "provider", transcriber.Name(), "error", err)
-		setFailed()
+		finish("failed")
 		return
 	}
 
@@ -208,7 +199,7 @@ func processTranscription(ctx context.Context, db database.DBTX, storage ObjectS
 	tmpVTT, err := os.CreateTemp("", "sendrec-transcribe-*.vtt")
 	if err != nil {
 		slog.Error("transcribe: failed to create temp vtt file", "error", err)
-		setFailed()
+		finish("failed")
 		return
 	}
 	tmpVTTPath := tmpVTT.Name()
@@ -216,14 +207,14 @@ func processTranscription(ctx context.Context, db database.DBTX, storage ObjectS
 	if _, err := tmpVTT.WriteString(segmentsToVTT(segments)); err != nil {
 		_ = tmpVTT.Close()
 		slog.Error("transcribe: failed to write VTT", "video_id", videoID, "error", err)
-		setFailed()
+		finish("failed")
 		return
 	}
 	_ = tmpVTT.Close()
 	segmentsJSON, err := json.Marshal(segments)
 	if err != nil {
 		slog.Error("transcribe: failed to marshal segments", "video_id", videoID, "error", err)
-		setFailed()
+		finish("failed")
 		return
 	}
 
@@ -231,39 +222,32 @@ func processTranscription(ctx context.Context, db database.DBTX, storage ObjectS
 	// anything else is reclaimed by the sweep. #325, #327.
 	if err := recordReplacementAttempt(ctx, db, transcriptKey); err != nil {
 		slog.Error("transcribe: failed to record upload", "video_id", videoID, "error", err)
-		setFailed()
+		finish("failed")
 		return
 	}
 	if err := storage.UploadFile(ctx, transcriptKey, tmpVTTPath, "text/vtt"); err != nil {
 		slog.Error("transcribe: failed to upload VTT", "video_id", videoID, "error", err)
 		discardReplacement(ctx, db, transcriptKey)
-		setFailed()
+		finish("failed")
 		return
 	}
 
 	published, err := publishUpload(ctx, db, "transcript_key",
-		`UPDATE videos SET transcript_key = $2, transcript_json = $3, transcript_status = 'ready', transcript_started_at = NULL, updated_at = now()
-		 WHERE id = $1 AND media_version = $4 AND status != 'deleted'`,
-		videoID, transcriptKey, string(segmentsJSON), version)
+		`UPDATE videos SET transcript_key = $2, transcript_json = $3, transcript_status = 'ready', transcript_started_at = NULL,
+		     `+clearCaptionDerivedFields+`, summary_status = CASE WHEN $6 THEN 'pending' ELSE 'none' END, updated_at = now()
+		 WHERE id = $1 AND media_version = $4 AND transcript_started_at = $5
+		   AND transcript_status = 'processing' AND status != 'deleted'`,
+		videoID, transcriptKey, string(segmentsJSON), version, startedAt, aiEnabled)
 	if err != nil {
 		slog.Error("transcribe: failed to update transcript data", "video_id", videoID, "error", err)
-		setFailed()
+		finish("failed")
 		return
 	}
 	if !published {
-		slog.Info("transcribe: video deleted or edited meanwhile, discarding", "video_id", videoID)
+		slog.Info("transcribe: job superseded, discarding", "video_id", videoID)
 		discardReplacement(ctx, db, transcriptKey)
 		return
 	}
 
 	slog.Info("transcribe: completed", "video_id", videoID, "segments", len(segments))
-
-	if aiEnabled {
-		if _, err := db.Exec(ctx,
-			`UPDATE videos SET summary_status = 'pending', updated_at = now() WHERE id = $1 AND media_version = $2`,
-			videoID, version,
-		); err != nil {
-			slog.Error("transcribe: failed to enqueue summary", "video_id", videoID, "error", err)
-		}
-	}
 }

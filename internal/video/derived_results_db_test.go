@@ -2,6 +2,7 @@ package video
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/sendrec/sendrec/internal/auth"
 	"github.com/sendrec/sendrec/internal/database"
 )
 
@@ -90,22 +92,27 @@ func TestThumbnailFollowsTheContent(t *testing.T) {
 // #327: the same for transcripts, including the job's status writes.
 func TestTranscriptFollowsTheContent(t *testing.T) {
 	for _, tc := range []struct {
-		name      string
-		during    func(t *testing.T, pool *pgxpool.Pool, videoID string)
-		published bool
+		name       string
+		during     func(t *testing.T, pool *pgxpool.Pool, videoID string)
+		wantStatus string
 	}{
 		{"edit meanwhile", func(t *testing.T, pool *pgxpool.Pool, id string) {
 			editContent(t, pool, id, "recordings/u/tok.e1.webm")
 			mustExecDB(t, pool, `UPDATE videos SET transcript_status = 'pending' WHERE id = $1`, id)
-		}, false},
-		{"conversion meanwhile", func(t *testing.T, pool *pgxpool.Pool, id string) { moveKey(t, pool, id, "recordings/u/tok.c1.mp4") }, true},
+		}, "pending"},
+		{"another worker claimed the same media", func(t *testing.T, pool *pgxpool.Pool, id string) {
+			mustExecDB(t, pool, `UPDATE videos SET transcript_started_at = transcript_started_at + interval '1 second' WHERE id = $1`, id)
+		}, "processing"},
+		{"conversion meanwhile", func(t *testing.T, pool *pgxpool.Pool, id string) { moveKey(t, pool, id, "recordings/u/tok.c1.mp4") }, "ready"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("TRANSCRIPTION_ENABLED", "true")
 			pool := accountDB(t)
 			const key, oldVTT = "recordings/u/tok.webm", "recordings/u/tok.vtt" // the key every transcript used to share
 			videoID := seedReadyVideo(t, pool, key, "video/webm")
-			mustExecDB(t, pool, `UPDATE videos SET transcript_key = $2, transcript_status = 'processing' WHERE id = $1`, videoID, oldVTT)
+			mustExecDB(t, pool, `UPDATE videos SET transcript_key = $2, transcript_status = 'pending',
+				summary = 'old', summary_status = 'ready', document = 'old', document_status = 'ready', suggested_title = 'old'
+				WHERE id = $1`, videoID, oldVTT)
 			audio := extractAudioAt
 			extractAudioAt = func(_ context.Context, _, out string) error { return os.WriteFile(out, []byte("wav"), 0o600) }
 			t.Cleanup(func() { extractAudioAt = audio })
@@ -115,21 +122,24 @@ func TestTranscriptFollowsTheContent(t *testing.T) {
 			}
 			s := newMemStorage(map[string]string{key: "video", oldVTT: "old transcript"})
 
-			processTranscription(context.Background(), pool, s, tr, videoID, key, 0, "u", "tok", "auto", false)
+			processNextTranscription(context.Background(), pool, s, tr, false)
 
 			got := readDerived(t, pool, videoID)
 			if s.snapshot()[oldVTT] != "old transcript" {
 				t.Errorf("the job overwrote the published transcript %s", oldVTT)
 			}
-			if !tc.published {
-				if str(got.transcript) != oldVTT || str(got.status) != "pending" {
-					t.Errorf("transcript = %s, status = %s; want the edit's pending state left alone", str(got.transcript), str(got.status))
+			if tc.wantStatus != "ready" {
+				if str(got.transcript) != oldVTT || str(got.status) != tc.wantStatus {
+					t.Errorf("transcript = %s, status = %s; want %s, %s", str(got.transcript), str(got.status), oldVTT, tc.wantStatus)
 				}
 				assertSweptClean(t, pool, s, key, oldVTT)
 				return
 			}
 			if got.transcript == nil || *got.transcript == oldVTT || str(got.status) != "ready" {
 				t.Errorf("transcript = %s, status = %s; want a new transcript published", str(got.transcript), str(got.status))
+			}
+			if !exists(t, pool, aiFields, videoID) {
+				t.Error("generated replacement kept text derived from the previous transcript")
 			}
 		})
 	}
@@ -185,6 +195,59 @@ func TestConversionKeepsDerivedResults(t *testing.T) {
 
 const aiFields = `SELECT 1 FROM videos WHERE id = $1 AND summary IS NULL AND chapters IS NULL AND summary_status = 'none'
 	AND document IS NULL AND document_status = 'none' AND suggested_title IS NULL`
+
+func TestCaptionReplacementSupersedesAI(t *testing.T) {
+	for _, job := range []struct {
+		name, seed string
+		run        func(context.Context, database.DBTX, *AIClient)
+		replaceAt  int
+	}{
+		{"summary", `summary_status = 'pending'`, processNextSummary, 1},
+		{"document", `document_status = 'pending'`, processNextDocument, 1},
+		{"backfill title", `summary_status = 'ready', title = 'Untitled Recording'`, processNextTitleSuggestion, 1},
+		{"title after summary", `summary_status = 'pending', title = 'Untitled Recording'`, processNextSummary, 2},
+	} {
+		for _, fails := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/fails=%v", job.name, fails), func(t *testing.T) {
+				pool := accountDB(t)
+				user, _ := seedUserAndOrg(t, pool)
+				id := seedVideo(t, pool, user, nil, "captions")
+				mustExecDB(t, pool, `UPDATE videos SET `+job.seed+`, summary='old', chapters='[]',
+					document='old', transcript_json='[{"start":0,"end":1,"text":"old"},{"start":8,"end":9,"text":"text"}]'
+					WHERE id=$1`, id)
+
+				h := NewHandler(pool, newMemStorage(map[string]string{}), "", 0, 0, 0, 0, "test-secret", false)
+				ctx := auth.ContextWithUserID(context.Background(), user)
+				req := authenticatedMultipartRequest(t, "/", "file", "correction.vtt", []byte("WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nCorrected\n"))
+				var calls int
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					calls++
+					if calls == job.replaceAt {
+						rec := httptest.NewRecorder()
+						h.UploadTranscript(rec, withURLParam(req.WithContext(ctx), "id", id))
+						if rec.Code != http.StatusOK {
+							t.Errorf("caption replacement returned %d: %s", rec.Code, rec.Body.String())
+						}
+						if fails {
+							http.Error(w, "provider down", http.StatusServiceUnavailable)
+							return
+						}
+					}
+					_ = json.NewEncoder(w).Encode(chatResponse{Choices: []chatChoice{
+						{Message: chatMessage{Content: `{"summary":"stale","chapters":[]}`}},
+					}})
+				}))
+				defer srv.Close()
+				job.run(ctx, pool, NewAIClient(srv.URL, "key", "model", 0))
+				if calls != job.replaceAt || !exists(t, pool, aiFields+`
+					AND summary_started_at IS NULL AND document_started_at IS NULL AND title_suggested_at IS NULL
+					AND transcript_json->0->>'text'='Corrected'`, id) {
+					t.Fatal("expected only the corrected captions after replacement")
+				}
+			})
+		}
+	}
+}
 
 // People cut a recording to remove something, so the text the AI wrote from
 // the old content has to go with the transcript.
