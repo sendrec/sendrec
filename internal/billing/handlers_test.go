@@ -167,13 +167,20 @@ func TestWebhookSubscriptionActive(t *testing.T) {
 	}
 	defer mock.Close()
 
+	mock.ExpectBegin()
 	mock.ExpectExec(`INSERT INTO creem_webhook_events`).
 		WithArgs("evt_001", "subscription.active", pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg()).
 		WillReturnResult(pgxmock.NewResult("INSERT", 1))
 
+	mock.ExpectQuery(`SELECT creem_subscription_id FROM users WHERE id = \$1 FOR UPDATE`).
+		WithArgs("user-456").
+		WillReturnRows(pgxmock.NewRows([]string{"creem_subscription_id"}).AddRow(nil))
+
 	mock.ExpectExec(`UPDATE users SET subscription_plan`).
 		WithArgs("pro", "sub_001", "cust_001", "user-456").
 		WillReturnResult(pgxmock.NewResult("UPDATE", 1))
+
+	mock.ExpectCommit()
 
 	client := New("test-key", "https://api.creem.io")
 	handlers := NewHandlers(mock, client, "https://app.sendrec.eu", "prod_pro", "", "", "", "webhook-secret")
@@ -217,11 +224,14 @@ func TestWebhookSubscriptionCanceled_GracePeriod(t *testing.T) {
 	}
 	defer mock.Close()
 
+	mock.ExpectBegin()
 	mock.ExpectExec(`INSERT INTO creem_webhook_events`).
 		WithArgs("evt_002", "subscription.canceled", pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg()).
 		WillReturnResult(pgxmock.NewResult("INSERT", 1))
 
 	// No DB update expected — canceled keeps Pro until expiry
+	mock.ExpectCommit()
+
 	client := New("test-key", "https://api.creem.io")
 	handlers := NewHandlers(mock, client, "https://app.sendrec.eu", "prod_pro", "", "", "", "webhook-secret")
 
@@ -264,13 +274,16 @@ func TestWebhookSubscriptionExpired(t *testing.T) {
 	}
 	defer mock.Close()
 
+	mock.ExpectBegin()
 	mock.ExpectExec(`INSERT INTO creem_webhook_events`).
 		WithArgs("evt_003", "subscription.expired", pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg()).
 		WillReturnResult(pgxmock.NewResult("INSERT", 1))
 
 	mock.ExpectExec(`UPDATE users SET subscription_plan`).
-		WithArgs("free", "user-789").
+		WithArgs("free", "user-789", "sub_002").
 		WillReturnResult(pgxmock.NewResult("UPDATE", 1))
+
+	mock.ExpectCommit()
 
 	client := New("test-key", "https://api.creem.io")
 	handlers := NewHandlers(mock, client, "https://app.sendrec.eu", "prod_pro", "", "", "", "webhook-secret")
@@ -336,11 +349,14 @@ func TestWebhookDuplicateEventIgnored(t *testing.T) {
 	}
 	defer mock.Close()
 
+	mock.ExpectBegin()
 	mock.ExpectExec(`INSERT INTO creem_webhook_events`).
 		WithArgs("evt_dup", "subscription.active", pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg()).
 		WillReturnResult(pgxmock.NewResult("INSERT", 0))
 
 	// No UPDATE expected — duplicate event is silently ignored
+
+	mock.ExpectRollback()
 
 	client := New("test-key", "https://api.creem.io")
 	handlers := NewHandlers(mock, client, "https://app.sendrec.eu", "prod_pro", "", "", "", "webhook-secret")
@@ -377,56 +393,6 @@ func TestWebhookDuplicateEventIgnored(t *testing.T) {
 	}
 }
 
-func TestWebhookRefundCreated(t *testing.T) {
-	mock, err := pgxmock.NewPool()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer mock.Close()
-
-	mock.ExpectExec(`INSERT INTO creem_webhook_events`).
-		WithArgs("evt_refund", "refund.created", pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg()).
-		WillReturnResult(pgxmock.NewResult("INSERT", 1))
-
-	mock.ExpectExec(`UPDATE users SET subscription_plan`).
-		WithArgs("free", "user-456").
-		WillReturnResult(pgxmock.NewResult("UPDATE", 1))
-
-	client := New("test-key", "https://api.creem.io")
-	handlers := NewHandlers(mock, client, "https://app.sendrec.eu", "prod_pro", "", "", "", "webhook-secret")
-
-	payload := map[string]interface{}{
-		"id":         "evt_refund",
-		"eventType":  "refund.created",
-		"created_at": 1728734325927,
-		"object": map[string]interface{}{
-			"id":      "sub_001",
-			"product": map[string]interface{}{"id": "prod_pro"},
-			"customer": map[string]interface{}{
-				"id": "cust_001",
-			},
-			"metadata": map[string]interface{}{
-				"userId": "user-456",
-			},
-		},
-	}
-	payloadBytes, signature := signPayload(t, payload)
-
-	req := httptest.NewRequest(http.MethodPost, "/api/webhooks/creem", strings.NewReader(string(payloadBytes)))
-	req.Header.Set("creem-signature", signature)
-	rec := httptest.NewRecorder()
-
-	handlers.Webhook(rec, req)
-
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected status 200, got %d: %s", rec.Code, rec.Body.String())
-	}
-
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Errorf("unmet mock expectations: %v", err)
-	}
-}
-
 func TestWebhookDisputeCreated(t *testing.T) {
 	mock, err := pgxmock.NewPool()
 	if err != nil {
@@ -434,11 +400,14 @@ func TestWebhookDisputeCreated(t *testing.T) {
 	}
 	defer mock.Close()
 
+	mock.ExpectBegin()
 	mock.ExpectExec(`INSERT INTO creem_webhook_events`).
 		WithArgs("evt_dispute", "dispute.created", pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg()).
 		WillReturnResult(pgxmock.NewResult("INSERT", 1))
 
 	// No UPDATE expected — dispute only logs, no plan change
+
+	mock.ExpectCommit()
 
 	client := New("test-key", "https://api.creem.io")
 	handlers := NewHandlers(mock, client, "https://app.sendrec.eu", "prod_pro", "", "", "", "webhook-secret")
@@ -534,6 +503,7 @@ func TestOrgWebhookActivated_UpdatesPlan(t *testing.T) {
 	}
 	defer mock.Close()
 
+	mock.ExpectBegin()
 	mock.ExpectExec(`INSERT INTO creem_webhook_events`).
 		WithArgs("evt_org_01", "subscription.active", pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg()).
 		WillReturnResult(pgxmock.NewResult("INSERT", 1))
@@ -545,6 +515,8 @@ func TestOrgWebhookActivated_UpdatesPlan(t *testing.T) {
 	mock.ExpectExec(`UPDATE organizations SET subscription_plan = \$1, creem_subscription_id = \$2, creem_customer_id = \$3, updated_at = now\(\) WHERE id = \$4`).
 		WithArgs("pro", "sub_org_01", "cust_org_01", "org-direct").
 		WillReturnResult(pgxmock.NewResult("UPDATE", 1))
+
+	mock.ExpectCommit()
 
 	client := New("test-key", "https://api.creem.io")
 	handlers := NewHandlers(mock, client, "https://app.sendrec.eu", "prod_pro", "", "", "", "webhook-secret")

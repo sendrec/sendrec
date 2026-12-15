@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
 	"github.com/sendrec/sendrec/internal/auth"
 	"github.com/sendrec/sendrec/internal/database"
 	"github.com/sendrec/sendrec/internal/httputil"
@@ -223,7 +224,7 @@ func (h *Handlers) tryUpgradeExistingSubscription(ctx context.Context, entity bi
 	}
 
 	plan = h.planFromProductID(productID)
-	if err := h.updateSubscriptionPlan(ctx, entity, plan, info.ID, ""); err != nil {
+	if err := updateSubscriptionPlan(ctx, h.db, entity, plan, info.ID, ""); err != nil {
 		return false, "", err
 	}
 
@@ -489,6 +490,21 @@ type webhookObject struct {
 	Product  webhookProduct  `json:"product"`
 	Customer webhookCustomer `json:"customer"`
 	Metadata webhookMetadata `json:"metadata"`
+	// Refunds embed their payment and subscription. Other objects may name
+	// either by its bare ID, so these are decoded only for refunds.
+	Transaction  json.RawMessage `json:"transaction"`
+	Subscription json.RawMessage `json:"subscription"`
+}
+
+type webhookTransaction struct {
+	AmountPaid     int64 `json:"amount_paid"`
+	RefundedAmount int64 `json:"refunded_amount"`
+}
+
+type webhookSubscription struct {
+	ID       string          `json:"id"`
+	Status   string          `json:"status"`
+	Metadata webhookMetadata `json:"metadata"`
 }
 
 type webhookProduct struct {
@@ -502,6 +518,16 @@ type webhookCustomer struct {
 type webhookMetadata struct {
 	UserID string `json:"userId"`
 	OrgID  string `json:"orgId"`
+}
+
+func (o webhookObject) refund() (sub webhookSubscription, paid webhookTransaction, err error) {
+	if err := json.Unmarshal(o.Subscription, &sub); err != nil {
+		return sub, paid, fmt.Errorf("decode refunded subscription: %w", err)
+	}
+	if err := json.Unmarshal(o.Transaction, &paid); err != nil {
+		return sub, paid, fmt.Errorf("decode refunded transaction: %w", err)
+	}
+	return sub, paid, nil
 }
 
 func (h *Handlers) Webhook(w http.ResponseWriter, r *http.Request) {
@@ -529,100 +555,144 @@ func (h *Handlers) Webhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	duplicate, err := h.recordEvent(r.Context(), payload, body)
+	replaced, err := h.applyEvent(r.Context(), payload, body)
 	if err != nil {
-		slog.Error("webhook: failed to record event", "error", err, "event_id", payload.ID)
+		// Creem retries on an error, and nothing was saved, so the retry is
+		// processed from scratch.
+		slog.Error("webhook: failed to apply event", "error", err, "event_id", payload.ID, "event_type", payload.EventType)
 		httputil.WriteError(w, http.StatusInternalServerError, "failed to process webhook")
 		return
 	}
-	if duplicate {
-		slog.Info("webhook: duplicate event ignored", "event_id", payload.ID, "event_type", payload.EventType)
-		w.WriteHeader(http.StatusOK)
-		return
+	if replaced != "" {
+		if err := h.creem.CancelSubscription(r.Context(), replaced); err != nil {
+			slog.Error("webhook: failed to cancel the replaced subscription, the customer may be charged twice", "error", err, "old_sub", replaced, "event_id", payload.ID)
+		}
 	}
-
-	userID := payload.Object.Metadata.UserID
-	orgID := payload.Object.Metadata.OrgID
-
-	if userID == "" && orgID == "" {
-		slog.Warn("webhook: missing userId and orgId in metadata", "event_type", payload.EventType, "event_id", payload.ID)
-		w.WriteHeader(http.StatusOK)
-		return
-	}
-
-	switch payload.EventType {
-	case "subscription.active", "subscription.paid":
-		h.handleSubscriptionActivated(r, w, payload, userID, orgID)
-	case "subscription.canceled", "subscription.scheduled_cancel":
-		slog.Info("webhook: subscription cancel requested, keeping plan until expiry", "user_id", userID, "org_id", orgID, "event_id", payload.ID)
-		w.WriteHeader(http.StatusOK)
-	case "subscription.expired":
-		h.handleSubscriptionCanceled(r, w, userID, orgID)
-	case "subscription.past_due":
-		slog.Warn("webhook: subscription past due, payment retrying", "user_id", userID, "org_id", orgID, "event_id", payload.ID)
-		w.WriteHeader(http.StatusOK)
-	case "refund.created":
-		h.handleSubscriptionCanceled(r, w, userID, orgID)
-	case "dispute.created":
-		slog.Error("webhook: dispute created, manual review needed", "user_id", userID, "org_id", orgID, "event_id", payload.ID)
-		w.WriteHeader(http.StatusOK)
-	default:
-		slog.Warn("webhook: unhandled event", "event_type", payload.EventType, "event_id", payload.ID)
-		w.WriteHeader(http.StatusOK)
-	}
+	w.WriteHeader(http.StatusOK)
 }
 
-func (h *Handlers) handleSubscriptionActivated(r *http.Request, w http.ResponseWriter, payload webhookPayload, userID, orgID string) {
+// applyEvent records the event and makes the plan change it calls for in one
+// transaction: an event recorded without its change would be skipped as a
+// duplicate when Creem retries it. It returns the ID of a subscription the
+// event replaced, which the caller cancels.
+func (h *Handlers) applyEvent(ctx context.Context, payload webhookPayload, body []byte) (replaced string, err error) {
+	pool, ok := h.db.(interface {
+		Begin(context.Context) (pgx.Tx, error)
+	})
+	if !ok {
+		return "", errors.New("database does not support transactions")
+	}
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return "", fmt.Errorf("begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+
+	metadata := payload.Object.Metadata
+	var refunded webhookSubscription
+	var payment webhookTransaction
+	if payload.EventType == "refund.created" {
+		if refunded, payment, err = payload.Object.refund(); err != nil {
+			// A refund for something other than a subscription has no plan to end.
+			slog.Warn("webhook: refund without a subscription", "error", err, "event_id", payload.ID)
+		}
+		metadata = refunded.Metadata
+	}
+
+	duplicate, err := recordEvent(ctx, tx, payload, metadata.UserID, body)
+	if err != nil {
+		return "", fmt.Errorf("record event: %w", err)
+	}
+	if duplicate {
+		slog.Info("webhook: duplicate event ignored", "event_id", payload.ID, "event_type", payload.EventType)
+		return "", nil
+	}
+
+	userID, orgID := metadata.UserID, metadata.OrgID
+	entity := webhookEntity(userID, orgID)
+
+	switch {
+	case userID == "" && orgID == "":
+		slog.Warn("webhook: missing userId and orgId in metadata", "event_type", payload.EventType, "event_id", payload.ID)
+	case payload.EventType == "subscription.active" || payload.EventType == "subscription.paid":
+		replaced, err = h.activateSubscription(ctx, tx, entity, payload)
+	case payload.EventType == "subscription.canceled" || payload.EventType == "subscription.scheduled_cancel":
+		slog.Info("webhook: subscription cancel requested, keeping plan until expiry", "user_id", userID, "org_id", orgID, "event_id", payload.ID)
+	case payload.EventType == "subscription.expired":
+		err = endSubscription(ctx, tx, entity, payload.Object.ID)
+	case payload.EventType == "subscription.past_due":
+		slog.Warn("webhook: subscription past due, payment retrying", "user_id", userID, "org_id", orgID, "event_id", payload.ID)
+	case payload.EventType == "refund.created":
+		// A partial refund, or one on a subscription that goes on, leaves a
+		// customer who is still paying.
+		if refunded.Status != "canceled" || payment.RefundedAmount < payment.AmountPaid {
+			slog.Warn("webhook: refund leaves the plan in place", "user_id", userID, "org_id", orgID, "event_id", payload.ID, "subscription_status", refunded.Status)
+			break
+		}
+		err = endSubscription(ctx, tx, entity, refunded.ID)
+	case payload.EventType == "dispute.created":
+		slog.Error("webhook: dispute created, manual review needed", "user_id", userID, "org_id", orgID, "event_id", payload.ID)
+	default:
+		slog.Warn("webhook: unhandled event", "event_type", payload.EventType, "event_id", payload.ID)
+	}
+	if err != nil {
+		return "", err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return "", fmt.Errorf("commit: %w", err)
+	}
+	return replaced, nil
+}
+
+// activateSubscription gives the entity the plan it paid for and returns the
+// ID of the different subscription it had before, if any.
+func (h *Handlers) activateSubscription(ctx context.Context, db database.DBTX, entity billingEntity, payload webhookPayload) (replaced string, err error) {
 	plan := h.planFromProductID(payload.Object.Product.ID)
 	if plan == "" {
 		slog.Warn("webhook: unknown product ID", "product_id", payload.Object.Product.ID)
-		w.WriteHeader(http.StatusOK)
-		return
+		return "", nil
 	}
 
-	entity := webhookEntity(userID, orgID)
-
-	// Cancel the previous subscription when upgrading to a higher plan.
 	var oldSubID *string
-	_ = h.db.QueryRow(r.Context(),
-		fmt.Sprintf("SELECT creem_subscription_id FROM %s WHERE id = $1", entity.table),
+	err = db.QueryRow(ctx,
+		fmt.Sprintf("SELECT creem_subscription_id FROM %s WHERE id = $1 FOR UPDATE", entity.table),
 		entity.entityID,
 	).Scan(&oldSubID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		slog.Error("webhook: payment for an account that does not exist", "entity", entity.entityID, "event_id", payload.ID)
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read current subscription: %w", err)
+	}
+	if err := updateSubscriptionPlan(ctx, db, entity, plan, payload.Object.ID, payload.Object.Customer.ID); err != nil {
+		return "", fmt.Errorf("update subscription: %w", err)
+	}
 	if oldSubID != nil && *oldSubID != payload.Object.ID {
-		if err := h.creem.CancelSubscription(r.Context(), *oldSubID); err != nil {
-			slog.Warn("failed to cancel old subscription", "error", err, "old_sub", *oldSubID, "entity", entity.entityID)
-		}
+		return *oldSubID, nil
 	}
-
-	if err := h.updateSubscriptionPlan(r.Context(), entity, plan, payload.Object.ID, payload.Object.Customer.ID); err != nil {
-		slog.Error("failed to update subscription", "error", err, "entity", entity.entityID)
-		httputil.WriteError(w, http.StatusInternalServerError, "failed to update subscription")
-		return
-	}
-
-	w.WriteHeader(http.StatusOK)
+	return "", nil
 }
 
-// handleSubscriptionCanceled downgrades to free but preserves creem_subscription_id
-// and creem_customer_id for audit trail and potential re-subscription.
-func (h *Handlers) handleSubscriptionCanceled(r *http.Request, w http.ResponseWriter, userID, orgID string) {
-	entity := webhookEntity(userID, orgID)
-
-	var query string
+// endSubscription downgrades the entity to free if this is its current
+// subscription: a replaced one ending must not take away the plan its
+// successor pays for. It preserves creem_subscription_id and creem_customer_id
+// for audit trail and potential re-subscription.
+func endSubscription(ctx context.Context, db database.DBTX, entity billingEntity, subscriptionID string) error {
+	set := "subscription_plan = $1"
 	if entity.tracksMods {
-		query = fmt.Sprintf("UPDATE %s SET subscription_plan = $1, updated_at = now() WHERE id = $2", entity.table)
-	} else {
-		query = fmt.Sprintf("UPDATE %s SET subscription_plan = $1 WHERE id = $2", entity.table)
+		set += ", updated_at = now()"
 	}
-
-	_, err := h.db.Exec(r.Context(), query, "free", entity.entityID)
+	tag, err := db.Exec(ctx,
+		fmt.Sprintf("UPDATE %s SET %s WHERE id = $2 AND creem_subscription_id = $3", entity.table, set),
+		"free", entity.entityID, subscriptionID)
 	if err != nil {
-		slog.Error("failed to downgrade subscription to free", "error", err, "entity", entity.entityID)
-		httputil.WriteError(w, http.StatusInternalServerError, "failed to update subscription")
-		return
+		return fmt.Errorf("downgrade to free: %w", err)
 	}
-
-	w.WriteHeader(http.StatusOK)
+	if tag.RowsAffected() == 0 {
+		slog.Info("webhook: subscription that ended is not the current one, keeping the plan", "entity", entity.entityID, "subscription_id", subscriptionID)
+	}
+	return nil
 }
 
 // webhookEntity selects the org entity when orgID is set, otherwise the user entity.
@@ -635,7 +705,7 @@ func webhookEntity(userID, orgID string) billingEntity {
 
 // updateSubscriptionPlan writes plan and subscription/customer IDs to the entity's table.
 // When customerID is empty the creem_customer_id column is not updated.
-func (h *Handlers) updateSubscriptionPlan(ctx context.Context, entity billingEntity, plan, subscriptionID, customerID string) error {
+func updateSubscriptionPlan(ctx context.Context, db database.DBTX, entity billingEntity, plan, subscriptionID, customerID string) error {
 	var query string
 	var args []any
 
@@ -653,7 +723,7 @@ func (h *Handlers) updateSubscriptionPlan(ctx context.Context, entity billingEnt
 		args = []any{plan, subscriptionID, entity.entityID}
 	}
 
-	_, err := h.db.Exec(ctx, query, args...)
+	_, err := db.Exec(ctx, query, args...)
 	return err
 }
 
@@ -680,15 +750,15 @@ func (h *Handlers) planFromProductID(productID string) string {
 	return ""
 }
 
-func (h *Handlers) recordEvent(ctx context.Context, payload webhookPayload, body []byte) (duplicate bool, err error) {
+func recordEvent(ctx context.Context, db database.DBTX, payload webhookPayload, metadataUserID string, body []byte) (duplicate bool, err error) {
 	var userID *string
-	if uid := payload.Object.Metadata.UserID; uid != "" {
-		userID = &uid
+	if metadataUserID != "" {
+		userID = &metadataUserID
 	}
 
 	createdAt := time.UnixMilli(payload.CreatedAt)
 
-	tag, err := h.db.Exec(ctx,
+	tag, err := db.Exec(ctx,
 		`INSERT INTO creem_webhook_events (event_id, event_type, user_id, payload, created_at)
 		 VALUES ($1, $2, $3, $4, $5)
 		 ON CONFLICT (event_id) DO NOTHING`,
