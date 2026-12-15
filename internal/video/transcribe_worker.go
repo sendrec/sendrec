@@ -21,7 +21,7 @@ func EnqueueTranscription(ctx context.Context, db database.DBTX, videoID string)
 	}
 	_, err := db.Exec(ctx,
 		`UPDATE videos SET transcript_status = 'pending', updated_at = now()
-		 WHERE id = $1 AND status != 'deleted'`,
+		 WHERE id = $1 AND status != 'deleted' AND auto_transcribe`,
 		videoID,
 	)
 	return err

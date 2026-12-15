@@ -688,11 +688,12 @@ func (h *Handler) ResendConfirmation(w http.ResponseWriter, r *http.Request) {
 }
 
 type userResponse struct {
-	Name                  string `json:"name"`
-	Email                 string `json:"email"`
-	TranscriptionLanguage string `json:"transcriptionLanguage"`
-	NoiseReduction        bool   `json:"noiseReduction"`
-	RetentionDays         int    `json:"retentionDays"`
+	AutoTranscribeNewVideos bool   `json:"autoTranscribeNewVideos"`
+	Name                    string `json:"name"`
+	Email                   string `json:"email"`
+	TranscriptionLanguage   string `json:"transcriptionLanguage"`
+	NoiseReduction          bool   `json:"noiseReduction"`
+	RetentionDays           int    `json:"retentionDays"`
 }
 
 func (h *Handler) GetUser(w http.ResponseWriter, r *http.Request) {
@@ -700,8 +701,8 @@ func (h *Handler) GetUser(w http.ResponseWriter, r *http.Request) {
 
 	var resp userResponse
 	err := h.db.QueryRow(r.Context(),
-		"SELECT name, email, transcription_language, noise_reduction, retention_days FROM users WHERE id = $1", userID,
-	).Scan(&resp.Name, &resp.Email, &resp.TranscriptionLanguage, &resp.NoiseReduction, &resp.RetentionDays)
+		"SELECT name, email, transcription_language, noise_reduction, retention_days, auto_transcribe FROM users WHERE id = $1", userID,
+	).Scan(&resp.Name, &resp.Email, &resp.TranscriptionLanguage, &resp.NoiseReduction, &resp.RetentionDays, &resp.AutoTranscribeNewVideos)
 	if err != nil {
 		httputil.WriteError(w, http.StatusNotFound, "user not found")
 		return
@@ -711,12 +712,13 @@ func (h *Handler) GetUser(w http.ResponseWriter, r *http.Request) {
 }
 
 type updateUserRequest struct {
-	Name                  string `json:"name"`
-	CurrentPassword       string `json:"currentPassword"`
-	NewPassword           string `json:"newPassword"`
-	TranscriptionLanguage string `json:"transcriptionLanguage"`
-	NoiseReduction        *bool  `json:"noiseReduction"`
-	RetentionDays         *int   `json:"retentionDays"`
+	AutoTranscribeNewVideos *bool  `json:"autoTranscribeNewVideos"`
+	Name                    string `json:"name"`
+	CurrentPassword         string `json:"currentPassword"`
+	NewPassword             string `json:"newPassword"`
+	TranscriptionLanguage   string `json:"transcriptionLanguage"`
+	NoiseReduction          *bool  `json:"noiseReduction"`
+	RetentionDays           *int   `json:"retentionDays"`
 }
 
 func (h *Handler) UpdateUser(w http.ResponseWriter, r *http.Request) {
@@ -733,7 +735,7 @@ func (h *Handler) UpdateUser(w http.ResponseWriter, r *http.Request) {
 	hasNoiseReductionChange := req.NoiseReduction != nil
 	hasRetentionChange := req.RetentionDays != nil
 
-	if !hasNameChange && !hasPasswordChange && !hasLanguageChange && !hasNoiseReductionChange && !hasRetentionChange {
+	if !hasNameChange && !hasPasswordChange && !hasLanguageChange && !hasNoiseReductionChange && !hasRetentionChange && req.AutoTranscribeNewVideos == nil {
 		httputil.WriteError(w, http.StatusBadRequest, "nothing to update")
 		return
 	}
@@ -846,6 +848,16 @@ func (h *Handler) UpdateUser(w http.ResponseWriter, r *http.Request) {
 			req.Name, userID,
 		); err != nil {
 			httputil.WriteError(w, http.StatusInternalServerError, "failed to update name")
+			return
+		}
+	}
+
+	if req.AutoTranscribeNewVideos != nil {
+		if _, err := h.db.Exec(r.Context(),
+			"UPDATE users SET auto_transcribe = $1, updated_at = now() WHERE id = $2",
+			*req.AutoTranscribeNewVideos, userID,
+		); err != nil {
+			httputil.WriteError(w, http.StatusInternalServerError, "failed to update automatic transcription")
 			return
 		}
 	}

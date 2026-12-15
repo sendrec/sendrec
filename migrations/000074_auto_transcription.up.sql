@@ -1,0 +1,2 @@
+ALTER TABLE users ADD COLUMN auto_transcribe BOOLEAN NOT NULL DEFAULT true;
+ALTER TABLE videos ADD COLUMN auto_transcribe BOOLEAN NOT NULL DEFAULT true;

@@ -3,6 +3,7 @@ import { LimitsResponse } from "../../types/limits";
 export interface UserProfile {
   name: string;
   email: string;
+  autoTranscribeNewVideos?: boolean;
   transcriptionLanguage?: string;
   noiseReduction?: boolean;
   retentionDays?: number;

@@ -231,7 +231,9 @@ Single Go binary that:
 
 Video recordings happen entirely in the browser using `getDisplayMedia` + `MediaRecorder`. The recorder prefers MP4 (native in Chrome 130+ and Safari) with automatic fallback to WebM for Firefox and older browsers. Users can also upload existing video files (MP4, WebM, MOV) via drag-and-drop. Files upload directly to S3 via presigned URLs — the server never touches video bytes.
 
-After upload, the server generates a thumbnail with ffmpeg and enqueues the video for transcription. The transcription provider is selectable via `TRANSCRIPTION_PROVIDER`: local [whisper.cpp](https://github.com/ggerganov/whisper.cpp) (default), any OpenAI-compatible Whisper API, or Deepgram. WebM recordings are automatically transcoded to MP4 for universal playback. Uploaded MP4s are normalized with iOS-safe encoding flags when needed. Transcripts are stored as VTT subtitles and a clickable segment panel on the watch page. Transcription is optional — if `TRANSCRIPTION_ENABLED=false`, it is silently skipped.
+After upload, the server generates a thumbnail with ffmpeg. When transcription is enabled on the server, new recordings and uploads are automatically transcribed by default. To opt out, turn off **Automatically transcribe new videos** under **Settings → Audio**. Your choice applies to personal and workspace videos you create from then on. You can still select **Transcribe** on an individual video or upload your own VTT captions.
+
+The transcription provider is selectable via `TRANSCRIPTION_PROVIDER`: local [whisper.cpp](https://github.com/ggerganov/whisper.cpp) (default), any OpenAI-compatible Whisper API, or Deepgram. Set `TRANSCRIPTION_ENABLED=false` to disable server-generated transcripts. WebM recordings are automatically transcoded to MP4 for universal playback. Uploaded MP4s are normalized with iOS-safe encoding flags when needed. Transcripts are stored as VTT subtitles and a clickable segment panel on the watch page.
 
 ## Self-Hosting
 

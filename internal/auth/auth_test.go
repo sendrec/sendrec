@@ -1922,9 +1922,9 @@ func TestGetUser_Success(t *testing.T) {
 	handler, mock := newTestHandler(t)
 	defer mock.Close()
 
-	mock.ExpectQuery(`SELECT name, email, transcription_language, noise_reduction, retention_days FROM users WHERE id = \$1`).
+	mock.ExpectQuery(`SELECT name, email, transcription_language, noise_reduction, retention_days, auto_transcribe FROM users WHERE id = \$1`).
 		WithArgs("user-uuid-1").
-		WillReturnRows(pgxmock.NewRows([]string{"name", "email", "transcription_language", "noise_reduction", "retention_days"}).AddRow("Alice", "alice@example.com", "auto", true, 0))
+		WillReturnRows(pgxmock.NewRows([]string{"name", "email", "transcription_language", "noise_reduction", "retention_days", "auto_transcribe"}).AddRow("Alice", "alice@example.com", "auto", true, 0, false))
 
 	req := httptest.NewRequest(http.MethodGet, "/api/user", nil)
 	req = req.WithContext(context.WithValue(req.Context(), userIDKey, "user-uuid-1"))
@@ -1937,8 +1937,9 @@ func TestGetUser_Success(t *testing.T) {
 	}
 
 	var resp struct {
-		Name  string `json:"name"`
-		Email string `json:"email"`
+		Name                    string `json:"name"`
+		Email                   string `json:"email"`
+		AutoTranscribeNewVideos *bool  `json:"autoTranscribeNewVideos"`
 	}
 	if err := json.NewDecoder(rec.Body).Decode(&resp); err != nil {
 		t.Fatalf("decode response: %v", err)
@@ -1948,6 +1949,9 @@ func TestGetUser_Success(t *testing.T) {
 	}
 	if resp.Email != "alice@example.com" {
 		t.Errorf("expected email %q, got %q", "alice@example.com", resp.Email)
+	}
+	if resp.AutoTranscribeNewVideos == nil || *resp.AutoTranscribeNewVideos {
+		t.Error("expected autoTranscribeNewVideos to be present and false")
 	}
 
 	if err := mock.ExpectationsWereMet(); err != nil {
@@ -1959,7 +1963,7 @@ func TestGetUser_NotFound(t *testing.T) {
 	handler, mock := newTestHandler(t)
 	defer mock.Close()
 
-	mock.ExpectQuery(`SELECT name, email, transcription_language, noise_reduction, retention_days FROM users WHERE id = \$1`).
+	mock.ExpectQuery(`SELECT name, email, transcription_language, noise_reduction, retention_days, auto_transcribe FROM users WHERE id = \$1`).
 		WithArgs("missing-id").
 		WillReturnError(pgx.ErrNoRows)
 
@@ -2109,10 +2113,10 @@ func TestGetUser_IncludesTranscriptionLanguage(t *testing.T) {
 	handler, mock := newTestHandler(t)
 	defer mock.Close()
 
-	mock.ExpectQuery(`SELECT name, email, transcription_language, noise_reduction, retention_days FROM users WHERE id = \$1`).
+	mock.ExpectQuery(`SELECT name, email, transcription_language, noise_reduction, retention_days, auto_transcribe FROM users WHERE id = \$1`).
 		WithArgs("user-uuid-1").
-		WillReturnRows(pgxmock.NewRows([]string{"name", "email", "transcription_language", "noise_reduction", "retention_days"}).
-			AddRow("Alice", "alice@example.com", "de", true, 0))
+		WillReturnRows(pgxmock.NewRows([]string{"name", "email", "transcription_language", "noise_reduction", "retention_days", "auto_transcribe"}).
+			AddRow("Alice", "alice@example.com", "de", true, 0, true))
 
 	req := httptest.NewRequest(http.MethodGet, "/api/user", nil)
 	req = req.WithContext(context.WithValue(req.Context(), userIDKey, "user-uuid-1"))

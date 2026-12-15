@@ -6635,16 +6635,8 @@ func TestRetranscribe_WithLanguage(t *testing.T) {
 
 	handler := NewHandler(mock, &mockStorage{}, testBaseURL, 0, 0, 0, 0, testJWTSecret, false)
 
-	mock.ExpectQuery(`SELECT true FROM videos`).
-		WithArgs("video-123", testUserID).
-		WillReturnRows(pgxmock.NewRows([]string{"exists"}).AddRow(true))
-
-	mock.ExpectExec(`UPDATE videos SET transcription_language = \$1, updated_at = now\(\) WHERE id = \$2 AND user_id = \$3`).
-		WithArgs("de", "video-123", testUserID).
-		WillReturnResult(pgxmock.NewResult("UPDATE", 1))
-
 	mock.ExpectExec(`UPDATE videos SET transcript_status = 'pending'`).
-		WithArgs("video-123").
+		WithArgs("de", "video-123", testUserID).
 		WillReturnResult(pgxmock.NewResult("UPDATE", 1))
 
 	body := []byte(`{"language":"de"}`)
@@ -6674,12 +6666,8 @@ func TestRetranscribe_NoBody(t *testing.T) {
 
 	handler := NewHandler(mock, &mockStorage{}, testBaseURL, 0, 0, 0, 0, testJWTSecret, false)
 
-	mock.ExpectQuery(`SELECT true FROM videos`).
-		WithArgs("video-123", testUserID).
-		WillReturnRows(pgxmock.NewRows([]string{"exists"}).AddRow(true))
-
 	mock.ExpectExec(`UPDATE videos SET transcript_status = 'pending'`).
-		WithArgs("video-123").
+		WithArgs("", "video-123", testUserID).
 		WillReturnResult(pgxmock.NewResult("UPDATE", 1))
 
 	r := chi.NewRouter()
@@ -6706,10 +6694,6 @@ func TestRetranscribe_InvalidLanguage(t *testing.T) {
 	defer mock.Close()
 
 	handler := NewHandler(mock, &mockStorage{}, testBaseURL, 0, 0, 0, 0, testJWTSecret, false)
-
-	mock.ExpectQuery(`SELECT true FROM videos`).
-		WithArgs("video-123", testUserID).
-		WillReturnRows(pgxmock.NewRows([]string{"exists"}).AddRow(true))
 
 	body := []byte(`{"language":"invalid"}`)
 

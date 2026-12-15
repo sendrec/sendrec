@@ -28,6 +28,9 @@ export function ProfileSection({
   const [nameMessage, setNameMessage] = useState("");
   const [nameError, setNameError] = useState("");
   const [savingName, setSavingName] = useState(false);
+  const [autoTranscribe, setAutoTranscribe] = useState(profile.autoTranscribeNewVideos ?? true);
+  const [savingAutoTranscribe, setSavingAutoTranscribe] = useState(false);
+  const [autoTranscribeError, setAutoTranscribeError] = useState("");
   const [transcriptionLanguage, setTranscriptionLanguage] = useState(initialTranscriptionLanguage);
   const [noiseReduction, setNoiseReduction] = useState(initialNoiseReduction);
   const [retentionDays, setRetentionDays] = useState(initialRetentionDays);
@@ -71,6 +74,24 @@ export function ProfileSection({
       });
     } catch {
       setTranscriptionLanguage(previous);
+    }
+  }
+
+  async function handleAutoTranscribeChange(enabled: boolean) {
+    const previous = autoTranscribe;
+    setAutoTranscribe(enabled);
+    setAutoTranscribeError("");
+    setSavingAutoTranscribe(true);
+    try {
+      await apiFetch("/api/user", {
+        method: "PATCH",
+        body: JSON.stringify({ autoTranscribeNewVideos: enabled }),
+      });
+    } catch (err) {
+      setAutoTranscribe(previous);
+      setAutoTranscribeError(err instanceof Error ? err.message : "Could not save your transcription preference.");
+    } finally {
+      setSavingAutoTranscribe(false);
     }
   }
 
@@ -191,6 +212,24 @@ export function ProfileSection({
           </p>
           {transcriptionEnabled && (
             <div className="form-field">
+              <label className="form-label">
+                <input
+                  type="checkbox"
+                  checked={autoTranscribe}
+                  disabled={savingAutoTranscribe}
+                  aria-describedby="auto-transcribe-hint"
+                  onChange={(e) => handleAutoTranscribeChange(e.target.checked)}
+                />
+                {" "}Automatically transcribe new videos
+              </label>
+              <p id="auto-transcribe-hint" className="form-hint">
+                Turn this off to skip captions and AI summaries for new recordings and uploads. You can still transcribe a video later.
+              </p>
+              {autoTranscribeError && <p className="error-message" role="alert">{autoTranscribeError}</p>}
+            </div>
+          )}
+          {transcriptionEnabled && (
+            <div className="form-field">
               <label className="form-label" htmlFor="transcription-language">Default transcription language</label>
               <select
                 id="transcription-language"
@@ -278,8 +317,9 @@ function RecordingDefaults() {
       </div>
 
       <div className="form-field" style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-        <label className="form-label" style={{ margin: 0 }}>Countdown timer</label>
+        <label className="form-label" htmlFor="recording-countdown" style={{ margin: 0 }}>Countdown timer</label>
         <button
+          id="recording-countdown"
           type="button"
           className={`toggle-track${countdown ? " active" : ""}`}
           onClick={() => setCountdown(!countdown)}
@@ -291,8 +331,9 @@ function RecordingDefaults() {
       </div>
 
       <div className="form-field" style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-        <label className="form-label" style={{ margin: 0 }}>System audio capture</label>
+        <label className="form-label" htmlFor="recording-system-audio" style={{ margin: 0 }}>System audio capture</label>
         <button
+          id="recording-system-audio"
           type="button"
           className={`toggle-track${systemAudio ? " active" : ""}`}
           onClick={() => setSystemAudio(!systemAudio)}

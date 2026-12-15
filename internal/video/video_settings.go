@@ -235,32 +235,22 @@ func (h *Handler) Retranscribe(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	where, args := orgRowFilter(r.Context(), videoID, nil, "AND status = 'ready'")
-	var exists bool
-	err := h.db.QueryRow(r.Context(),
-		`SELECT true FROM videos WHERE `+where, args...,
-	).Scan(&exists)
-	if err != nil {
-		httputil.WriteError(w, http.StatusNotFound, "video not found")
+	if req.Language != "" && !languages.IsValidTranscriptionLanguage(req.Language) {
+		httputil.WriteError(w, http.StatusBadRequest, "invalid transcription language")
 		return
 	}
-
-	if req.Language != "" {
-		if !languages.IsValidTranscriptionLanguage(req.Language) {
-			httputil.WriteError(w, http.StatusBadRequest, "invalid transcription language")
-			return
-		}
-		langWhere, langArgs := orgRowFilter(r.Context(), videoID, []any{req.Language}, "")
-		if _, err := h.db.Exec(r.Context(),
-			`UPDATE videos SET transcription_language = $1, updated_at = now() WHERE `+langWhere, langArgs...,
-		); err != nil {
-			httputil.WriteError(w, http.StatusInternalServerError, "failed to set language")
-			return
-		}
-	}
-
-	if err := EnqueueTranscription(r.Context(), h.db, videoID); err != nil {
+	where, args := orgRowFilter(r.Context(), videoID, []any{req.Language}, "AND status = 'ready'")
+	tag, err := h.db.Exec(r.Context(),
+		`UPDATE videos SET transcript_status = 'pending', updated_at = now(),
+		     transcription_language = COALESCE(NULLIF($1, ''), transcription_language)
+		 WHERE `+where, args...,
+	)
+	if err != nil {
 		httputil.WriteError(w, http.StatusInternalServerError, "failed to enqueue transcription")
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		httputil.WriteError(w, http.StatusNotFound, "video not found")
 		return
 	}
 

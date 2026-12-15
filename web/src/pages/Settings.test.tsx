@@ -41,12 +41,6 @@ describe("Settings", () => {
     vi.restoreAllMocks();
   });
 
-  it("has no accessibility violations", async () => {
-    mockApiFetch.mockReturnValue(new Promise(() => {}));
-    const { container } = renderSettings();
-    await expectNoA11yViolations(container);
-  });
-
   it("shows loading state initially", () => {
     mockApiFetch.mockReturnValue(new Promise(() => {})); // never resolves
     renderSettings();
@@ -68,6 +62,52 @@ describe("Settings", () => {
       expect(screen.getByDisplayValue("alice@example.com")).toBeInTheDocument();
     });
     expect(screen.getByDisplayValue("Alice")).toBeInTheDocument();
+  });
+
+  it("loads automatic transcription, prevents overlapping saves and restores a failed save", async () => {
+    let rejectSave!: (error: Error) => void;
+    mockApiFetch.mockImplementation((path: string, options?: { method?: string }) => {
+      if (options?.method === "PATCH") return new Promise((_, reject) => { rejectSave = reject; });
+      if (path === "/api/user") return Promise.resolve({ name: "Alice", email: "alice@example.com", autoTranscribeNewVideos: false });
+      if (path === "/api/videos/limits") return Promise.resolve({ transcriptionEnabled: true });
+      return Promise.resolve(null);
+    });
+    renderSettings();
+    const control = await screen.findByRole("checkbox", { name: "Automatically transcribe new videos" });
+    expect(control).not.toBeChecked();
+    control.focus();
+    await userEvent.keyboard("[Space]");
+    expect(control).toBeChecked();
+    expect(control).toBeDisabled();
+    expect(mockApiFetch).toHaveBeenCalledWith("/api/user", {
+      method: "PATCH", body: JSON.stringify({ autoTranscribeNewVideos: true }),
+    });
+    rejectSave(new Error("Service unavailable"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Service unavailable");
+    expect(control).not.toBeChecked();
+    expect(control).toBeEnabled();
+    mockApiFetch.mockResolvedValueOnce({ message: "Settings updated" });
+    await userEvent.click(control);
+    expect(control).toBeChecked();
+    expect(control).toBeEnabled();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("saves an opt-out from the loaded audio settings", async () => {
+    mockApiFetch.mockImplementation(async (path: string) => {
+      if (path === "/api/user") return { name: "Alice", email: "alice@example.com", autoTranscribeNewVideos: true };
+      if (path === "/api/videos/limits") return { transcriptionEnabled: true };
+      return null;
+    });
+    const { container } = renderSettings();
+    const control = await screen.findByRole("checkbox", { name: "Automatically transcribe new videos" });
+    expect(control).toBeChecked();
+    await expectNoA11yViolations(container);
+    await userEvent.click(control);
+    expect(mockApiFetch).toHaveBeenLastCalledWith("/api/user", {
+      method: "PATCH", body: JSON.stringify({ autoTranscribeNewVideos: false }),
+    });
+    expect(control).not.toBeChecked();
   });
 
   function mockSettingsApi(failing: string[]) {
@@ -1641,6 +1681,7 @@ describe("Settings", () => {
       expect(screen.getByDisplayValue("Alice")).toBeInTheDocument();
     });
     expect(screen.queryByText("Default transcription language")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Automatically transcribe new videos")).not.toBeInTheDocument();
   });
 
   it("saves transcription language preference", async () => {

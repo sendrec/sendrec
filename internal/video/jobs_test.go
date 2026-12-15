@@ -62,9 +62,8 @@ func TestEnqueueJob_TranscribeType(t *testing.T) {
 	storage := &mockStorage{}
 	handler := NewHandler(mock, storage, testBaseURL, 0, 0, 0, 0, testJWTSecret, false)
 
-	// EnqueueTranscription does: UPDATE videos SET transcript_status = 'pending', updated_at = now()
-	// WHERE id = $1 AND status != 'deleted'
-	mock.ExpectExec(`UPDATE videos SET transcript_status = 'pending', updated_at = now\(\)`).
+	mock.ExpectExec(`UPDATE videos SET transcript_status = 'pending', updated_at = now\(\)
+		WHERE id = \$1 AND status != 'deleted' AND auto_transcribe$`).
 		WithArgs("video-1").
 		WillReturnResult(pgxmock.NewResult("UPDATE", 1))
 

@@ -110,27 +110,24 @@ func replaceWithEdit(ctx context.Context, db database.DBTX, storage ObjectStorag
 	// media_version and drops the thumbnail and transcript made from the old
 	// content (switchFileKey retires their objects), along with what the AI
 	// wrote from that transcript. A crash after this leaves no stale result
-	// behind, and the transcript stays queued. #327.
+	// behind. #327.
 	// The conversion budget and the capture verdict belong to the file being
 	// replaced and go too; only the webcam note, which is about the
 	// recording, survives. The verdict is recomputed below. #328.
-	transcriptStatus := "none"
-	if isTranscriptionEnabled() {
-		transcriptStatus = "pending"
-	}
 	switched, err := switchFileKey(ctx, db,
 		`UPDATE videos SET file_key = $3, duration = $4, file_size = $5, status = 'ready',
 		     processing_started_at = NULL, processing_error = NULL,
 		     transcode_attempts = 0, transcode_error = NULL,
 		     capture_warning = CASE WHEN position($6 IN COALESCE(capture_warning, '')) > 0 THEN $6 END,
 		     media_version = media_version + 1, thumbnail_key = NULL, thumbnail_attempts = 0, thumbnail_retry_at = NULL,
-		     transcript_key = NULL, transcript_json = NULL, transcript_status = $7, transcript_started_at = NULL,
+		     transcript_key = NULL, transcript_json = NULL, transcript_started_at = NULL,
+		     transcript_status = CASE WHEN $7 AND auto_transcribe THEN 'pending' ELSE 'none' END,
 		     summary = NULL, chapters = NULL, summary_status = 'none', summary_started_at = NULL,
 		     document = NULL, document_status = 'none', document_started_at = NULL,
 		     suggested_title = NULL,
 		     updated_at = now()
 		 WHERE id = $1 AND file_key = $2 AND status = 'processing'`,
-		videoID, fileKey, newKey, newDuration, info.Size(), webcamDroppedWarning, transcriptStatus,
+		videoID, fileKey, newKey, newDuration, info.Size(), webcamDroppedWarning, isTranscriptionEnabled(),
 	)
 	if err != nil {
 		// The switch may have landed even so. The upload stays recorded, and the

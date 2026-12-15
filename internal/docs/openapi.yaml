@@ -139,8 +139,11 @@ components:
 
     UserResponse:
       type: object
-      required: [name, email]
+      required: [name, email, autoTranscribeNewVideos]
       properties:
+        autoTranscribeNewVideos:
+          type: boolean
+          description: Automatically transcribe newly created recordings and uploads when supported by the server.
         name:
           type: string
         email:
@@ -153,6 +156,9 @@ components:
     UpdateUserRequest:
       type: object
       properties:
+        autoTranscribeNewVideos:
+          type: boolean
+          description: Set automatic transcription for future videos. Manual transcription remains available.
         name:
           type: string
         currentPassword:
