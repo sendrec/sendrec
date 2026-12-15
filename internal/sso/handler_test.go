@@ -865,7 +865,7 @@ func TestListIdentities_Success(t *testing.T) {
 		WillReturnRows(pgxmock.NewRows([]string{"password"}).AddRow("$2a$10$hashed"))
 
 	createdAt := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	mock.ExpectQuery(`SELECT provider, external_id, email, created_at FROM external_identities WHERE user_id = \$1 ORDER BY created_at`).
+	mock.ExpectQuery(`SELECT provider, external_id, email, created_at FROM external_identities WHERE user_id = \$1 AND provider NOT LIKE 'scim:%' ORDER BY created_at`).
 		WithArgs("user-1").
 		WillReturnRows(pgxmock.NewRows([]string{"provider", "external_id", "email", "created_at"}).
 			AddRow("github", "gh-123", "user@example.com", createdAt).

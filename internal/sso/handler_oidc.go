@@ -416,30 +416,5 @@ func (h *Handler) OrgCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Use orgID as the provider name for external_identities.
-	userID, err := h.resolveUser(r.Context(), orgID, info, false)
-	if err != nil {
-		slog.Error("sso: org resolve user failed", "orgID", orgID, "error", err)
-		h.redirectWithError(w, r, err.Error())
-		return
-	}
-
-	// Auto-add user as organization member.
-	if _, err := h.db.Exec(r.Context(),
-		"INSERT INTO organization_members (organization_id, user_id, role) VALUES ($1, $2, 'member') ON CONFLICT DO NOTHING",
-		orgID, userID,
-	); err != nil {
-		slog.Error("sso: failed to add org member", "orgID", orgID, "userID", userID, "error", err)
-	}
-
-	accessToken, refreshToken, err := auth.IssueTokens(r.Context(), h.db, h.jwtSecret, userID)
-	if err != nil {
-		slog.Error("sso: org issue tokens failed", "error", err)
-		h.redirectWithError(w, r, "failed to create session")
-		return
-	}
-
-	auth.SetRefreshTokenCookie(w, refreshToken, h.secureCookies)
-	redirectURL := h.baseURL + "/login?sso_token=" + url.QueryEscape(accessToken)
-	http.Redirect(w, r, redirectURL, http.StatusFound)
+	h.finishOrgSignIn(w, r, orgID, info)
 }

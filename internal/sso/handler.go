@@ -118,7 +118,8 @@ func clampName(name string) string {
 //
 // selfSignup is true for social sign-in (Google, GitHub, Microsoft, OIDC), which
 // anyone can attempt, and false for a workspace's own SSO, which its admins
-// configured to provision their people.
+// configured to provision their people. The latter returns errConfirmLink, with
+// the user ID, when the email belongs to an account the workspace doesn't manage.
 func (h *Handler) resolveUser(ctx context.Context, providerName string, info *UserInfo, selfSignup bool) (string, error) {
 	// 1. Check for an existing external identity link.
 	var userID string
@@ -141,6 +142,16 @@ func (h *Handler) resolveUser(ctx context.Context, providerName string, info *Us
 		// User exists with this email.
 		if !emailVerified {
 			return "", fmt.Errorf("email not verified")
+		}
+		if !selfSignup {
+			// Accounts the workspace didn't create are connected by their owner.
+			managed, err := auth.IsWorkspaceAccount(ctx, h.db, providerName, userID)
+			if err != nil {
+				return "", fmt.Errorf("check account: %w", err)
+			}
+			if !managed {
+				return userID, errConfirmLink
+			}
 		}
 		// Link the external identity to the existing verified user.
 		if _, err := h.db.Exec(ctx,
@@ -170,7 +181,7 @@ func (h *Handler) resolveUser(ctx context.Context, providerName string, info *Us
 	}
 
 	err = h.db.QueryRow(ctx,
-		"INSERT INTO users (email, password, name, email_verified) VALUES ($1, $2, $3, true) ON CONFLICT (email) DO UPDATE SET email = EXCLUDED.email RETURNING id",
+		"INSERT INTO users (email, password, name, email_verified) VALUES ($1, $2, $3, true) ON CONFLICT (email) DO NOTHING RETURNING id",
 		info.Email, "", clampName(info.Name),
 	).Scan(&userID)
 	if err != nil {
@@ -368,7 +379,7 @@ func (h *Handler) ListIdentities(w http.ResponseWriter, r *http.Request) {
 	}
 
 	rows, err := h.db.Query(r.Context(),
-		"SELECT provider, external_id, email, created_at FROM external_identities WHERE user_id = $1 ORDER BY created_at",
+		"SELECT provider, external_id, email, created_at FROM external_identities WHERE user_id = $1 AND provider NOT LIKE 'scim:%' ORDER BY created_at",
 		userID,
 	)
 	if err != nil {
@@ -425,7 +436,7 @@ func (h *Handler) UnlinkIdentity(w http.ResponseWriter, r *http.Request) {
 	// Count remaining identities.
 	var identityCount int
 	err = h.db.QueryRow(r.Context(),
-		"SELECT count(*) FROM external_identities WHERE user_id = $1",
+		"SELECT count(*) FROM external_identities WHERE user_id = $1 AND provider NOT LIKE 'scim:%'",
 		userID,
 	).Scan(&identityCount)
 	if err != nil {

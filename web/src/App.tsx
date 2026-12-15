@@ -3,6 +3,7 @@ import { Routes, Route, Navigate } from "react-router-dom";
 import { getAccessToken, tryRefreshToken } from "./api/client";
 import { Layout } from "./components/Layout";
 import { Login } from "./pages/Login";
+import { ConnectSSO } from "./pages/ConnectSSO";
 import { Library } from "./pages/Library";
 import { Record } from "./pages/Record";
 import { Register } from "./pages/Register";
@@ -49,6 +50,7 @@ export function App() {
   return (
     <Routes>
       <Route path="/login" element={<Login />} />
+      <Route path="/login/connect" element={<ConnectSSO />} />
       <Route path="/register" element={<Register />} />
       <Route path="/forgot-password" element={<ForgotPassword />} />
       <Route path="/reset-password" element={<ResetPassword />} />

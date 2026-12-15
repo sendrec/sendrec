@@ -31,6 +31,21 @@ func withOrgID(r *http.Request, orgID string) *http.Request {
 	return r.WithContext(context.WithValue(r.Context(), chi.RouteCtxKey, rctx))
 }
 
+// expectWorkspaceUser covers the check that a user belongs to the workspace
+// before anything about them is changed.
+func expectWorkspaceUser(mock pgxmock.PgxPoolIface) {
+	mock.ExpectQuery(`SELECT u\.id, u\.email, u\.name`).
+		WithArgs("org-1", "user-1").
+		WillReturnRows(pgxmock.NewRows([]string{"id", "email", "name", "external_id", "active"}).
+			AddRow("user-1", "jane@example.com", "Jane", "ext-123", true))
+}
+
+func expectManagedAccount(mock pgxmock.PgxPoolIface) {
+	mock.ExpectQuery(`SELECT u\.password = ''`).
+		WithArgs("user-1", "org-1").
+		WillReturnRows(pgxmock.NewRows([]string{"managed"}).AddRow(true))
+}
+
 func TestServiceProviderConfig(t *testing.T) {
 	handler, mock := newTestHandler(t)
 	defer mock.Close()
@@ -90,8 +105,8 @@ func TestCreateUser_NewUser(t *testing.T) {
 	defer mock.Close()
 
 	// resolveUser step 1: external identity not found
-	mock.ExpectQuery(`SELECT user_id FROM external_identities WHERE provider = \$1 AND external_id = \$2`).
-		WithArgs("org-1", "ext-123").
+	mock.ExpectQuery(`SELECT user_id FROM external_identities WHERE provider IN \(\$1, \$2\) AND external_id = \$3`).
+		WithArgs("org-1", "scim:org-1", "ext-123").
 		WillReturnError(pgx.ErrNoRows)
 
 	// resolveUser step 2: user not found by email
@@ -116,7 +131,7 @@ func TestCreateUser_NewUser(t *testing.T) {
 
 	// fetchSCIMUser
 	mock.ExpectQuery(`SELECT`).
-		WithArgs("user-uuid-1", "org-1").
+		WithArgs("org-1", "user-uuid-1").
 		WillReturnRows(pgxmock.NewRows([]string{"id", "email", "name", "external_id", "active"}).
 			AddRow("user-uuid-1", "jane@example.com", "Jane Doe", "ext-123", true))
 
@@ -199,8 +214,8 @@ func TestCreateUser_ExistingUser(t *testing.T) {
 	defer mock.Close()
 
 	// resolveUser step 1: external identity found
-	mock.ExpectQuery(`SELECT user_id FROM external_identities WHERE provider = \$1 AND external_id = \$2`).
-		WithArgs("org-1", "ext-123").
+	mock.ExpectQuery(`SELECT user_id FROM external_identities WHERE provider IN \(\$1, \$2\) AND external_id = \$3`).
+		WithArgs("org-1", "scim:org-1", "ext-123").
 		WillReturnRows(pgxmock.NewRows([]string{"user_id"}).AddRow("existing-user"))
 
 	// Already a member — ON CONFLICT DO NOTHING
@@ -210,7 +225,7 @@ func TestCreateUser_ExistingUser(t *testing.T) {
 
 	// Fetch user details for response
 	mock.ExpectQuery(`SELECT`).
-		WithArgs("existing-user", "org-1").
+		WithArgs("org-1", "existing-user").
 		WillReturnRows(pgxmock.NewRows([]string{"id", "email", "name", "external_id", "active"}).
 			AddRow("existing-user", "jane@example.com", "Jane Doe", "ext-123", true))
 
@@ -238,7 +253,7 @@ func TestGetUser(t *testing.T) {
 	defer mock.Close()
 
 	mock.ExpectQuery(`SELECT`).
-		WithArgs("user-1", "org-1").
+		WithArgs("org-1", "user-1").
 		WillReturnRows(pgxmock.NewRows([]string{"id", "email", "name", "external_id", "active"}).
 			AddRow("user-1", "jane@example.com", "Jane Doe", "ext-123", true))
 
@@ -294,7 +309,7 @@ func TestGetUser_Inactive(t *testing.T) {
 	defer mock.Close()
 
 	mock.ExpectQuery(`SELECT`).
-		WithArgs("user-1", "org-1").
+		WithArgs("org-1", "user-1").
 		WillReturnRows(pgxmock.NewRows([]string{"id", "email", "name", "external_id", "active"}).
 			AddRow("user-1", "jane@example.com", "Jane Doe", "ext-123", false))
 
@@ -431,6 +446,7 @@ func TestPatchUser_Deactivate(t *testing.T) {
 	handler, mock := newTestHandler(t)
 	defer mock.Close()
 
+	expectWorkspaceUser(mock)
 	mock.ExpectExec(`DELETE FROM organization_members WHERE organization_id = \$1 AND user_id = \$2`).
 		WithArgs("org-1", "user-1").
 		WillReturnResult(pgxmock.NewResult("DELETE", 1))
@@ -458,6 +474,7 @@ func TestPatchUser_DeactivateWithValueObject(t *testing.T) {
 	handler, mock := newTestHandler(t)
 	defer mock.Close()
 
+	expectWorkspaceUser(mock)
 	mock.ExpectExec(`DELETE FROM organization_members WHERE organization_id = \$1 AND user_id = \$2`).
 		WithArgs("org-1", "user-1").
 		WillReturnResult(pgxmock.NewResult("DELETE", 1))
@@ -485,12 +502,13 @@ func TestPatchUser_Reactivate(t *testing.T) {
 	handler, mock := newTestHandler(t)
 	defer mock.Close()
 
+	expectWorkspaceUser(mock)
 	mock.ExpectExec(`INSERT INTO organization_members`).
 		WithArgs("org-1", "user-1", "member").
 		WillReturnResult(pgxmock.NewResult("INSERT", 1))
 
 	mock.ExpectQuery(`SELECT`).
-		WithArgs("user-1", "org-1").
+		WithArgs("org-1", "user-1").
 		WillReturnRows(pgxmock.NewRows([]string{"id", "email", "name", "external_id", "active"}).
 			AddRow("user-1", "jane@example.com", "Jane", "ext-123", true))
 
@@ -517,12 +535,14 @@ func TestPatchUser_UpdateName(t *testing.T) {
 	handler, mock := newTestHandler(t)
 	defer mock.Close()
 
+	expectWorkspaceUser(mock)
+	expectManagedAccount(mock)
 	mock.ExpectExec(`UPDATE users SET name = \$1`).
 		WithArgs("Jane Updated", "user-1").
 		WillReturnResult(pgxmock.NewResult("UPDATE", 1))
 
 	mock.ExpectQuery(`SELECT`).
-		WithArgs("user-1", "org-1").
+		WithArgs("org-1", "user-1").
 		WillReturnRows(pgxmock.NewRows([]string{"id", "email", "name", "external_id", "active"}).
 			AddRow("user-1", "jane@example.com", "Jane Updated", "ext-123", true))
 
@@ -549,6 +569,8 @@ func TestReplaceUser(t *testing.T) {
 	handler, mock := newTestHandler(t)
 	defer mock.Close()
 
+	expectWorkspaceUser(mock)
+	expectManagedAccount(mock)
 	mock.ExpectExec(`UPDATE users SET email = \$1, name = \$2 WHERE id = \$3`).
 		WithArgs("jane.updated@example.com", "Jane Updated", "user-1").
 		WillReturnResult(pgxmock.NewResult("UPDATE", 1))
@@ -558,11 +580,11 @@ func TestReplaceUser(t *testing.T) {
 		WillReturnResult(pgxmock.NewResult("INSERT", 1))
 
 	mock.ExpectExec(`INSERT INTO external_identities`).
-		WithArgs("user-1", "org-1", "ext-123", "jane.updated@example.com").
+		WithArgs("user-1", "scim:org-1", "ext-123", "jane.updated@example.com").
 		WillReturnResult(pgxmock.NewResult("INSERT", 1))
 
 	mock.ExpectQuery(`SELECT`).
-		WithArgs("user-1", "org-1").
+		WithArgs("org-1", "user-1").
 		WillReturnRows(pgxmock.NewRows([]string{"id", "email", "name", "external_id", "active"}).
 			AddRow("user-1", "jane.updated@example.com", "Jane Updated", "ext-123", true))
 
@@ -592,6 +614,8 @@ func TestPatchUser_UpdateNameErrorReturns500(t *testing.T) {
 	handler, mock := newTestHandler(t)
 	defer mock.Close()
 
+	expectWorkspaceUser(mock)
+	expectManagedAccount(mock)
 	mock.ExpectExec(`UPDATE users SET name = \$1`).
 		WithArgs("Jane Updated", "user-1").
 		WillReturnError(pgx.ErrTxClosed)
@@ -619,8 +643,8 @@ func TestCreateUser_IdentityLookupErrorReturns500(t *testing.T) {
 	handler, mock := newTestHandler(t)
 	defer mock.Close()
 
-	mock.ExpectQuery(`SELECT user_id FROM external_identities WHERE provider = \$1 AND external_id = \$2`).
-		WithArgs("org-1", "ext-123").
+	mock.ExpectQuery(`SELECT user_id FROM external_identities WHERE provider IN \(\$1, \$2\) AND external_id = \$3`).
+		WithArgs("org-1", "scim:org-1", "ext-123").
 		WillReturnError(pgx.ErrTxClosed)
 
 	body := `{
@@ -646,8 +670,8 @@ func TestCreateUser_IdentityInsertErrorReturns500(t *testing.T) {
 	handler, mock := newTestHandler(t)
 	defer mock.Close()
 
-	mock.ExpectQuery(`SELECT user_id FROM external_identities WHERE provider = \$1 AND external_id = \$2`).
-		WithArgs("org-1", "ext-123").
+	mock.ExpectQuery(`SELECT user_id FROM external_identities WHERE provider IN \(\$1, \$2\) AND external_id = \$3`).
+		WithArgs("org-1", "scim:org-1", "ext-123").
 		WillReturnError(pgx.ErrNoRows)
 
 	mock.ExpectQuery(`SELECT id, email_verified FROM users WHERE email = \$1`).

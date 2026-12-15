@@ -11,6 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/sendrec/sendrec/internal/auth"
 	"github.com/sendrec/sendrec/internal/database"
 	"github.com/sendrec/sendrec/internal/validate"
 )
@@ -136,8 +137,8 @@ func (h *Handler) CreateUser(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) resolveUser(ctx context.Context, orgID, externalID, email, name string) (string, bool, error) {
 	var userID string
 	err := h.db.QueryRow(ctx,
-		"SELECT user_id FROM external_identities WHERE provider = $1 AND external_id = $2",
-		orgID, externalID,
+		"SELECT user_id FROM external_identities WHERE provider IN ($1, $2) AND external_id = $3",
+		orgID, auth.SCIMProvider(orgID), externalID,
 	).Scan(&userID)
 	if err == nil {
 		return userID, false, nil
@@ -155,7 +156,9 @@ func (h *Handler) resolveUser(ctx context.Context, orgID, externalID, email, nam
 		if !emailVerified {
 			return "", false, fmt.Errorf("email not verified")
 		}
-		if err := h.upsertExternalIdentity(ctx, userID, orgID, externalID, email); err != nil {
+		// The workspace didn't create this account, so its directory gets a
+		// record of the person, not a way to sign in as them.
+		if err := h.upsertExternalIdentity(ctx, userID, auth.SCIMProvider(orgID), externalID, email); err != nil {
 			return "", false, fmt.Errorf("link identity: %w", err)
 		}
 		return userID, false, nil
@@ -166,7 +169,7 @@ func (h *Handler) resolveUser(ctx context.Context, orgID, externalID, email, nam
 
 	err = h.db.QueryRow(ctx,
 		`INSERT INTO users (email, password, name, email_verified) VALUES ($1, $2, $3, true)
-		 ON CONFLICT (email) DO UPDATE SET email = EXCLUDED.email RETURNING id`,
+		 ON CONFLICT (email) DO NOTHING RETURNING id`,
 		email, "", name,
 	).Scan(&userID)
 	if err != nil {
@@ -180,15 +183,27 @@ func (h *Handler) resolveUser(ctx context.Context, orgID, externalID, email, nam
 	return userID, true, nil
 }
 
+// scimUsers joins the people a workspace ($1) may see: its members, and those
+// its directory provisioned. The directory's own record names the externalId;
+// accounts it created keep theirs as their first sign-in identity.
+const scimUsers = `FROM users u
+	LEFT JOIN LATERAL (
+		SELECT user_id, external_id FROM external_identities
+		WHERE user_id = u.id AND provider IN ('scim:' || $1::text, $1::text)
+		ORDER BY provider = $1::text,
+		         CASE WHEN provider = $1::text THEN created_at END,
+		         created_at DESC
+		LIMIT 1
+	) ei ON true
+	LEFT JOIN organization_members om ON om.user_id = u.id AND om.organization_id = $1::uuid`
+
 func (h *Handler) fetchSCIMUser(ctx context.Context, userID, orgID string) (*SCIMUser, error) {
 	var id, email, name, externalID string
 	var active bool
 	err := h.db.QueryRow(ctx,
-		`SELECT u.id, u.email, u.name, COALESCE(ei.external_id, '') AS external_id, (om.user_id IS NOT NULL) AS active FROM users u
-		 LEFT JOIN external_identities ei ON ei.user_id = u.id AND ei.provider = $2
-		 LEFT JOIN organization_members om ON om.user_id = u.id AND om.organization_id = $2
-		 WHERE u.id = $1 AND (ei.user_id IS NOT NULL OR om.user_id IS NOT NULL)`,
-		userID, orgID,
+		`SELECT u.id, u.email, u.name, COALESCE(ei.external_id, '') AS external_id, (om.user_id IS NOT NULL) AS active `+scimUsers+`
+		 WHERE (ei.user_id IS NOT NULL OR om.user_id IS NOT NULL) AND u.id = $2`,
+		orgID, userID,
 	).Scan(&id, &email, &name, &externalID, &active)
 	if err != nil {
 		return nil, err
@@ -234,9 +249,7 @@ func (h *Handler) ListUsers(w http.ResponseWriter, r *http.Request) {
 
 	if filterEmail != "" {
 		err = h.db.QueryRow(r.Context(),
-			`SELECT COUNT(*) FROM users u
-			 LEFT JOIN external_identities ei ON ei.user_id = u.id AND ei.provider = $1
-			 LEFT JOIN organization_members om ON om.user_id = u.id AND om.organization_id = $1
+			`SELECT COUNT(*) `+scimUsers+`
 			 WHERE (ei.user_id IS NOT NULL OR om.user_id IS NOT NULL) AND u.email = $2`,
 			orgID, filterEmail,
 		).Scan(&total)
@@ -245,19 +258,15 @@ func (h *Handler) ListUsers(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		rows, err = h.db.Query(r.Context(),
-			`SELECT u.id, u.email, u.name, COALESCE(ei.external_id, '') AS external_id, (om.user_id IS NOT NULL) AS active FROM users u
-			 LEFT JOIN external_identities ei ON ei.user_id = u.id AND ei.provider = $1
-			 LEFT JOIN organization_members om ON om.user_id = u.id AND om.organization_id = $1
+			`SELECT u.id, u.email, u.name, COALESCE(ei.external_id, '') AS external_id, (om.user_id IS NOT NULL) AS active `+scimUsers+`
 			 WHERE (ei.user_id IS NOT NULL OR om.user_id IS NOT NULL) AND u.email = $2
 			 ORDER BY u.email LIMIT $3 OFFSET $4`,
 			orgID, filterEmail, count, offset,
 		)
 	} else {
 		err = h.db.QueryRow(r.Context(),
-			`SELECT COUNT(*) FROM users u
-			 LEFT JOIN external_identities ei ON ei.user_id = u.id AND ei.provider = $1
-			 LEFT JOIN organization_members om ON om.user_id = u.id AND om.organization_id = $1
-			 WHERE ei.user_id IS NOT NULL OR om.user_id IS NOT NULL`,
+			`SELECT COUNT(*) `+scimUsers+`
+			 WHERE (ei.user_id IS NOT NULL OR om.user_id IS NOT NULL)`,
 			orgID,
 		).Scan(&total)
 		if err != nil {
@@ -265,10 +274,8 @@ func (h *Handler) ListUsers(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		rows, err = h.db.Query(r.Context(),
-			`SELECT u.id, u.email, u.name, COALESCE(ei.external_id, '') AS external_id, (om.user_id IS NOT NULL) AS active FROM users u
-			 LEFT JOIN external_identities ei ON ei.user_id = u.id AND ei.provider = $1
-			 LEFT JOIN organization_members om ON om.user_id = u.id AND om.organization_id = $1
-			 WHERE ei.user_id IS NOT NULL OR om.user_id IS NOT NULL
+			`SELECT u.id, u.email, u.name, COALESCE(ei.external_id, '') AS external_id, (om.user_id IS NOT NULL) AS active `+scimUsers+`
+			 WHERE (ei.user_id IS NOT NULL OR om.user_id IS NOT NULL)
 			 ORDER BY u.email LIMIT $2 OFFSET $3`,
 			orgID, count, offset,
 		)
@@ -310,6 +317,11 @@ func (h *Handler) PatchUser(w http.ResponseWriter, r *http.Request) {
 	var patch SCIMPatchOp
 	if err := json.NewDecoder(r.Body).Decode(&patch); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+
+	if _, err := h.fetchSCIMUser(r.Context(), userID, orgID); err != nil {
+		writeError(w, http.StatusNotFound, "User not found")
 		return
 	}
 
@@ -390,6 +402,10 @@ func (h *Handler) ReplaceUser(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if _, err := h.fetchSCIMUser(r.Context(), userID, orgID); err != nil {
+		writeError(w, http.StatusNotFound, "User not found")
+		return
+	}
 	if err := h.applyUserUpdate(r.Context(), orgID, userID, update); err != nil {
 		writeError(w, http.StatusInternalServerError, "replace user failed")
 		return
@@ -436,8 +452,16 @@ type scimUserUpdate struct {
 
 func (h *Handler) applyUserUpdate(ctx context.Context, orgID, userID string, update scimUserUpdate) error {
 	if update.Email != nil || update.Name != nil {
-		if err := h.updateUserProfile(ctx, userID, update.Email, update.Name); err != nil {
+		managed, err := auth.IsWorkspaceAccount(ctx, h.db, orgID, userID)
+		if err != nil {
 			return err
+		}
+		// Other people's accounts keep their own profile, which the response
+		// reports. Failing instead would block a deactivation sent with it.
+		if managed {
+			if err := h.updateUserProfile(ctx, userID, update.Email, update.Name); err != nil {
+				return err
+			}
 		}
 	}
 	if update.Active != nil {
@@ -450,7 +474,7 @@ func (h *Handler) applyUserUpdate(ctx context.Context, orgID, userID string, upd
 		if update.Email != nil {
 			email = *update.Email
 		}
-		if err := h.upsertExternalIdentity(ctx, userID, orgID, *update.ExternalID, email); err != nil {
+		if err := h.upsertExternalIdentity(ctx, userID, auth.SCIMProvider(orgID), *update.ExternalID, email); err != nil {
 			return err
 		}
 	}
@@ -497,10 +521,12 @@ func (h *Handler) setMembership(ctx context.Context, orgID, userID string, activ
 	return err
 }
 
-func (h *Handler) upsertExternalIdentity(ctx context.Context, userID, orgID, externalID, email string) error {
+func (h *Handler) upsertExternalIdentity(ctx context.Context, userID, provider, externalID, email string) error {
 	_, err := h.db.Exec(ctx,
-		"INSERT INTO external_identities (user_id, provider, external_id, email) VALUES ($1, $2, $3, $4) ON CONFLICT (provider, external_id) DO NOTHING",
-		userID, orgID, externalID, email,
+		`INSERT INTO external_identities (user_id, provider, external_id, email) VALUES ($1, $2, $3, $4)
+		 ON CONFLICT (provider, external_id) DO UPDATE SET created_at = now()
+		 WHERE external_identities.user_id = EXCLUDED.user_id`,
+		userID, provider, externalID, email,
 	)
 	return err
 }
