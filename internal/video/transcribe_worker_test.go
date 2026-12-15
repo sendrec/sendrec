@@ -126,7 +126,7 @@ func TestProcessTranscription_HungJobFailsAtItsDeadline(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		processTranscription(context.Background(), db, hangingStorage{&mockStorage{}}, stubTranscriber{available: true},
-			"video-123", "recordings/u/v.webm", 0, "u", "tok", "auto", false)
+			"video-123", "recordings/u/v.webm", 0, time.Now(), "u", "tok", "auto", false)
 		close(done)
 	}()
 

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -124,6 +125,54 @@ func TestManualTranscriptionOnOptedOutVideo(t *testing.T) {
 	if rec.Code != http.StatusOK || !exists(t, pool, `SELECT 1 FROM videos WHERE id=$1 AND NOT auto_transcribe
 		AND transcript_status='ready' AND transcript_json->0->>'text'='Hello'`, id) {
 		t.Fatalf("caption upload failed to publish: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestCaptionUploadSupersedesTranscription(t *testing.T) {
+	t.Setenv("TRANSCRIPTION_ENABLED", "true")
+	audio := extractAudioAt
+	extractAudioAt = func(_ context.Context, _, out string) error { return os.WriteFile(out, []byte("wav"), 0600) }
+	t.Cleanup(func() { extractAudioAt = audio })
+
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{"success", nil},
+		{"failure", errors.New("provider unavailable")},
+		{"no speech", ErrNoAudio},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pool := accountDB(t)
+			user, _ := seedUserAndOrg(t, pool)
+			id := seedVideo(t, pool, user, nil, "caption")
+			mustExecDB(t, pool, "UPDATE videos SET auto_transcribe=false WHERE id=$1", id)
+			s := newMemStorage(map[string]string{"caption/file.mp4": "video"})
+			h := NewHandler(pool, s, "", 0, 0, 0, 0, "test-secret", false)
+			ctx := auth.ContextWithUserID(context.Background(), user)
+			r := httptest.NewRequest(http.MethodPost, "/", nil).WithContext(ctx)
+			w := httptest.NewRecorder()
+			h.Retranscribe(w, withURLParam(r, "id", id))
+			if w.Code != http.StatusAccepted {
+				t.Fatal(w.Code, w.Body.String())
+			}
+			tr := hookTranscriber{
+				stubTranscriber{available: true, segments: []TranscriptSegment{{End: 1, Text: "generated"}}, err: tc.err},
+				func() {
+					r := authenticatedMultipartRequest(t, "/", "file", "captions.vtt", []byte("WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nCorrected\n"))
+					w := httptest.NewRecorder()
+					h.UploadTranscript(w, withURLParam(r.WithContext(ctx), "id", id))
+					if w.Code != http.StatusOK {
+						t.Fatal(w.Code, w.Body.String())
+					}
+				},
+			}
+			processNextTranscription(ctx, pool, s, tr, true)
+			if !exists(t, pool, `SELECT 1 FROM videos WHERE id=$1 AND transcript_status='ready'
+				AND transcript_json->0->>'text'='Corrected' AND summary_status='none'`, id) {
+				t.Fatal("worker superseded the uploaded captions")
+			}
+		})
 	}
 }
 

@@ -147,6 +147,7 @@ func TestTranscriptionAfterDeletion(t *testing.T) {
 	pool := accountDB(t)
 	const key = "recordings/u/tok.webm"
 	videoID := seedReadyVideo(t, pool, key, "video/webm")
+	mustExecDB(t, pool, "UPDATE videos SET transcript_status='pending' WHERE id=$1", videoID)
 	audio := extractAudioAt
 	extractAudioAt = func(_ context.Context, _, out string) error { return os.WriteFile(out, []byte("wav"), 0o600) }
 	t.Cleanup(func() { extractAudioAt = audio })
@@ -156,7 +157,7 @@ func TestTranscriptionAfterDeletion(t *testing.T) {
 	}
 	s := newMemStorage(map[string]string{key: "video"})
 
-	processTranscription(context.Background(), pool, s, tr, videoID, key, 0, "u", "tok", "auto", false)
+	processNextTranscription(context.Background(), pool, s, tr, false)
 
 	if _, _, transcript, status := readStatus(t, pool, videoID); transcript != nil || (status != nil && *status == "ready") {
 		t.Errorf("transcript_key = %v, status = %v; want nothing published", transcript, status)

@@ -90,22 +90,25 @@ func TestThumbnailFollowsTheContent(t *testing.T) {
 // #327: the same for transcripts, including the job's status writes.
 func TestTranscriptFollowsTheContent(t *testing.T) {
 	for _, tc := range []struct {
-		name      string
-		during    func(t *testing.T, pool *pgxpool.Pool, videoID string)
-		published bool
+		name       string
+		during     func(t *testing.T, pool *pgxpool.Pool, videoID string)
+		wantStatus string
 	}{
 		{"edit meanwhile", func(t *testing.T, pool *pgxpool.Pool, id string) {
 			editContent(t, pool, id, "recordings/u/tok.e1.webm")
 			mustExecDB(t, pool, `UPDATE videos SET transcript_status = 'pending' WHERE id = $1`, id)
-		}, false},
-		{"conversion meanwhile", func(t *testing.T, pool *pgxpool.Pool, id string) { moveKey(t, pool, id, "recordings/u/tok.c1.mp4") }, true},
+		}, "pending"},
+		{"another worker claimed the same media", func(t *testing.T, pool *pgxpool.Pool, id string) {
+			mustExecDB(t, pool, `UPDATE videos SET transcript_started_at = transcript_started_at + interval '1 second' WHERE id = $1`, id)
+		}, "processing"},
+		{"conversion meanwhile", func(t *testing.T, pool *pgxpool.Pool, id string) { moveKey(t, pool, id, "recordings/u/tok.c1.mp4") }, "ready"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("TRANSCRIPTION_ENABLED", "true")
 			pool := accountDB(t)
 			const key, oldVTT = "recordings/u/tok.webm", "recordings/u/tok.vtt" // the key every transcript used to share
 			videoID := seedReadyVideo(t, pool, key, "video/webm")
-			mustExecDB(t, pool, `UPDATE videos SET transcript_key = $2, transcript_status = 'processing' WHERE id = $1`, videoID, oldVTT)
+			mustExecDB(t, pool, `UPDATE videos SET transcript_key = $2, transcript_status = 'pending' WHERE id = $1`, videoID, oldVTT)
 			audio := extractAudioAt
 			extractAudioAt = func(_ context.Context, _, out string) error { return os.WriteFile(out, []byte("wav"), 0o600) }
 			t.Cleanup(func() { extractAudioAt = audio })
@@ -115,15 +118,15 @@ func TestTranscriptFollowsTheContent(t *testing.T) {
 			}
 			s := newMemStorage(map[string]string{key: "video", oldVTT: "old transcript"})
 
-			processTranscription(context.Background(), pool, s, tr, videoID, key, 0, "u", "tok", "auto", false)
+			processNextTranscription(context.Background(), pool, s, tr, false)
 
 			got := readDerived(t, pool, videoID)
 			if s.snapshot()[oldVTT] != "old transcript" {
 				t.Errorf("the job overwrote the published transcript %s", oldVTT)
 			}
-			if !tc.published {
-				if str(got.transcript) != oldVTT || str(got.status) != "pending" {
-					t.Errorf("transcript = %s, status = %s; want the edit's pending state left alone", str(got.transcript), str(got.status))
+			if tc.wantStatus != "ready" {
+				if str(got.transcript) != oldVTT || str(got.status) != tc.wantStatus {
+					t.Errorf("transcript = %s, status = %s; want %s, %s", str(got.transcript), str(got.status), oldVTT, tc.wantStatus)
 				}
 				assertSweptClean(t, pool, s, key, oldVTT)
 				return
