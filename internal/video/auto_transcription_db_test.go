@@ -127,6 +127,47 @@ func TestManualTranscriptionOnOptedOutVideo(t *testing.T) {
 	}
 }
 
+// Before migration 74, inserts omitted auto_transcribe and automatic enqueue
+// wrote pending unconditionally. Those statements can still run during rollout.
+func TestLegacyWritersRespectTranscriptionOptOut(t *testing.T) {
+	pool := accountDB(t)
+	user, org := seedUserAndOrg(t, pool)
+	mustExecDB(t, pool, "UPDATE users SET auto_transcribe=false WHERE id=$1", user)
+	for _, scope := range []*string{nil, &org} {
+		id := seedVideo(t, pool, user, scope, uniqueName(t))
+		if !exists(t, pool, "SELECT 1 FROM videos WHERE id=$1 AND NOT auto_transcribe", id) {
+			t.Error("legacy insert missed the creator's opt-out")
+		}
+	}
+
+	id := seedVideo(t, pool, user, nil, "legacy-queue")
+	mustExecDB(t, pool, "UPDATE videos SET auto_transcribe=false WHERE id=$1", id)
+	mustExecDB(t, pool, "UPDATE users SET auto_transcribe=true WHERE id=$1", user)
+	legacyEnqueue := func() {
+		mustExecDB(t, pool, `UPDATE videos SET transcript_status='pending', updated_at=now() WHERE id=$1 AND status!='deleted'`, id)
+	}
+	check := func(want string) {
+		t.Helper()
+		if got := str(readDerived(t, pool, id).status); got != want {
+			t.Errorf("transcript status = %s, want %s", got, want)
+		}
+	}
+	legacyEnqueue()
+	check("none")
+	mustExecDB(t, pool, "UPDATE videos SET transcript_status='ready' WHERE id=$1", id)
+	legacyEnqueue()
+	check("ready")
+	mustExecDB(t, pool, "UPDATE videos SET transcript_status='processing', transcript_started_at=now() WHERE id=$1", id)
+	legacyEnqueue()
+	check("processing")
+	// A worker can retry an explicit request on the same media.
+	mustExecDB(t, pool, "UPDATE videos SET transcript_status='pending', transcript_started_at=NULL WHERE id=$1", id)
+	check("pending")
+	// Editing replaces the media and invalidates even a pending manual job.
+	mustExecDB(t, pool, "UPDATE videos SET media_version=media_version+1, transcript_status='pending', transcript_started_at=NULL WHERE id=$1", id)
+	check("none")
+}
+
 func TestEditRespectsAutoTranscriptionOptOut(t *testing.T) {
 	t.Setenv("TRANSCRIPTION_ENABLED", "true")
 	for _, job := range editJobs {
