@@ -165,8 +165,9 @@ export function BrandingSection({ initialBranding, limits }: BrandingSectionProp
       </p>
 
       <div className="form-field">
-        <label className="form-label">Company name</label>
+        <label htmlFor="branding-company-name" className="form-label">Company name</label>
         <input
+          id="branding-company-name"
           type="text"
           className="form-input"
           value={branding.companyName ?? ""}
@@ -232,8 +233,9 @@ export function BrandingSection({ initialBranding, limits }: BrandingSectionProp
       </div>
 
       <div className="form-field">
-        <label className="form-label">Footer text</label>
+        <label htmlFor="branding-footer-text" className="form-label">Footer text</label>
         <textarea
+          id="branding-footer-text"
           className="form-input"
           value={branding.footerText ?? ""}
           onChange={(e) => setBranding({ ...branding, footerText: e.target.value || null })}
@@ -259,16 +261,18 @@ export function BrandingSection({ initialBranding, limits }: BrandingSectionProp
           };
           return (
             <div key={key} className="color-field">
-              <span className="form-label">{labels[key]}</span>
+              <label className="form-label" htmlFor={key}>{labels[key]}</label>
               <div className="color-row">
                 <input
                   type="color"
+                  aria-label={`Choose ${labels[key].toLowerCase()} color`}
                   className="color-swatch"
                   value={branding[key] ?? defaults[key]}
                   onChange={(e) => setBranding({ ...branding, [key]: e.target.value })}
                 />
                 <input
                   type="text"
+                  id={key}
                   className="form-input"
                   value={branding[key] ?? ""}
                   onChange={(e) => setBranding({ ...branding, [key]: e.target.value || null })}
@@ -282,8 +286,9 @@ export function BrandingSection({ initialBranding, limits }: BrandingSectionProp
       </div>
 
       <div className="form-field">
-        <label className="form-label">Custom CSS</label>
+        <label htmlFor="branding-custom-css" className="form-label">Custom CSS</label>
         <textarea
+          id="branding-custom-css"
           className="form-input form-input--mono"
           value={branding.customCss ?? ""}
           onChange={(e) => setBranding({ ...branding, customCss: e.target.value || null })}

@@ -216,9 +216,9 @@ export function SSOSection({
         </p>
 
         <div className="form-field">
-          <label className="form-label">Protocol</label>
-          <div style={{ display: "flex", gap: "1rem" }}>
-            <label style={{ display: "flex", alignItems: "center", gap: "0.25rem" }}>
+          <span id="sso-protocol-label" className="form-label">Protocol</span>
+          <div role="radiogroup" aria-labelledby="sso-protocol-label" style={{ display: "flex", gap: "1rem" }}>
+            <label className="choice-label">
               <input
                 type="radio"
                 name="sso-protocol"
@@ -228,7 +228,7 @@ export function SSOSection({
               />
               OIDC
             </label>
-            <label style={{ display: "flex", alignItems: "center", gap: "0.25rem" }}>
+            <label className="choice-label">
               <input
                 type="radio"
                 name="sso-protocol"
@@ -327,20 +327,20 @@ Common issuer URLs:
             {samlEntityId && (
               <>
                 <div className="form-field">
-                  <label className="form-label">IdP Entity ID</label>
-                  <input className="form-input" value={samlEntityId} readOnly />
+                  <label htmlFor="saml-entity-id" className="form-label">IdP Entity ID</label>
+                  <input id="saml-entity-id" className="form-input" value={samlEntityId} readOnly />
                 </div>
                 <div className="form-field">
-                  <label className="form-label">IdP SSO URL</label>
-                  <input className="form-input" value={samlSsoUrl} readOnly />
+                  <label htmlFor="saml-sso-url" className="form-label">IdP SSO URL</label>
+                  <input id="saml-sso-url" className="form-input" value={samlSsoUrl} readOnly />
                 </div>
               </>
             )}
             {spMetadataUrl && (
               <div className="form-field">
-                <label className="form-label">SP Metadata URL</label>
+                <label htmlFor="saml-sp-metadata-url" className="form-label">SP Metadata URL</label>
                 <div style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
-                  <input className="form-input" value={spMetadataUrl} readOnly style={{ flex: 1 }} />
+                  <input id="saml-sp-metadata-url" className="form-input" value={spMetadataUrl} readOnly style={{ flex: 1 }} />
                   <button
                     type="button"
                     className="btn btn--secondary btn--sm"
@@ -445,7 +445,7 @@ Attribute mapping (sent in SAML assertion):
         {scimConfigured ? (
           <>
             <div className="form-field">
-              <label className="form-label">Status</label>
+              <span className="form-label">Status</span>
               <p>
                 {scimCreatedAt
                   ? `Active (created ${new Date(scimCreatedAt).toLocaleDateString()})`
@@ -454,9 +454,10 @@ Attribute mapping (sent in SAML assertion):
             </div>
 
             <div className="form-field">
-              <label className="form-label">SCIM Base URL</label>
+              <label htmlFor="scim-base-url" className="form-label">SCIM Base URL</label>
               <div style={{ display: "flex", gap: "0.5rem" }}>
                 <input
+                  id="scim-base-url"
                   type="text"
                   className="form-input"
                   readOnly
@@ -478,9 +479,9 @@ Attribute mapping (sent in SAML assertion):
 
             {scimToken && (
               <div className="form-field">
-                <label className="form-label">Bearer Token</label>
+                <label htmlFor="scim-bearer-token" className="form-label">Bearer Token</label>
                 <div style={{ display: "flex", gap: "0.5rem" }}>
-                  <input type="text" className="form-input" readOnly value={scimToken} />
+                  <input id="scim-bearer-token" type="text" className="form-input" readOnly value={scimToken} />
                   <button
                     type="button"
                     className="btn"
