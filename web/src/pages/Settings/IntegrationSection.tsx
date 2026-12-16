@@ -104,35 +104,35 @@ export function IntegrationSection({
                 {provider === "github" ? (
                   <>
                     <div className="form-field">
-                      <label className="form-label">Personal access token</label>
-                      <input className="form-input" type="password" value={ghToken} onChange={(e) => setGhToken(e.target.value)} placeholder="ghp_..." />
+                      <label htmlFor="github-token" className="form-label">Personal access token</label>
+                      <input id="github-token" className="form-input" type="password" value={ghToken} onChange={(e) => setGhToken(e.target.value)} placeholder="ghp_..." />
                     </div>
                     <div className="form-field">
-                      <label className="form-label">Owner</label>
-                      <input className="form-input" value={ghOwner} onChange={(e) => setGhOwner(e.target.value)} placeholder="org-or-user" />
+                      <label htmlFor="github-owner" className="form-label">Owner</label>
+                      <input id="github-owner" className="form-input" value={ghOwner} onChange={(e) => setGhOwner(e.target.value)} placeholder="org-or-user" />
                     </div>
                     <div className="form-field">
-                      <label className="form-label">Repository</label>
-                      <input className="form-input" value={ghRepo} onChange={(e) => setGhRepo(e.target.value)} placeholder="repo-name" />
+                      <label htmlFor="github-repository" className="form-label">Repository</label>
+                      <input id="github-repository" className="form-input" value={ghRepo} onChange={(e) => setGhRepo(e.target.value)} placeholder="repo-name" />
                     </div>
                   </>
                 ) : (
                   <>
                     <div className="form-field">
-                      <label className="form-label">Jira URL</label>
-                      <input className="form-input" value={jiraBaseUrl} onChange={(e) => setJiraBaseUrl(e.target.value)} placeholder="https://yourteam.atlassian.net" />
+                      <label htmlFor="jira-url" className="form-label">Jira URL</label>
+                      <input id="jira-url" className="form-input" value={jiraBaseUrl} onChange={(e) => setJiraBaseUrl(e.target.value)} placeholder="https://yourteam.atlassian.net" />
                     </div>
                     <div className="form-field">
-                      <label className="form-label">Email</label>
-                      <input className="form-input" type="email" value={jiraEmail} onChange={(e) => setJiraEmail(e.target.value)} />
+                      <label htmlFor="jira-email" className="form-label">Email</label>
+                      <input id="jira-email" className="form-input" type="email" value={jiraEmail} onChange={(e) => setJiraEmail(e.target.value)} />
                     </div>
                     <div className="form-field">
-                      <label className="form-label">API Token</label>
-                      <input className="form-input" type="password" value={jiraApiToken} onChange={(e) => setJiraApiToken(e.target.value)} />
+                      <label htmlFor="jira-token" className="form-label">API Token</label>
+                      <input id="jira-token" className="form-input" type="password" value={jiraApiToken} onChange={(e) => setJiraApiToken(e.target.value)} />
                     </div>
                     <div className="form-field">
-                      <label className="form-label">Project Key</label>
-                      <input className="form-input" value={jiraProjectKey} onChange={(e) => setJiraProjectKey(e.target.value)} placeholder="PROJ" />
+                      <label htmlFor="jira-project-key" className="form-label">Project Key</label>
+                      <input id="jira-project-key" className="form-input" value={jiraProjectKey} onChange={(e) => setJiraProjectKey(e.target.value)} placeholder="PROJ" />
                     </div>
                   </>
                 )}

@@ -121,8 +121,9 @@ export function WebhookSection({
       </p>
 
       <div className="form-field">
-        <label className="form-label">Webhook URL</label>
+        <label htmlFor="webhook-url" className="form-label">Webhook URL</label>
         <input
+          id="webhook-url"
           type="url"
           className="form-input"
           value={webhookUrl}

@@ -244,8 +244,9 @@ function APIKeys({ limits, initialApiKeys }: APIKeysProps) {
 
       <form onSubmit={handleCreateAPIKey} className="api-key-form-row">
         <div className="form-field" style={{ flex: 1 }}>
-          <label className="form-label">Label</label>
+          <label htmlFor="api-key-label" className="form-label">Label</label>
           <input
+            id="api-key-label"
             type="text"
             className="form-input"
             value={newKeyName}

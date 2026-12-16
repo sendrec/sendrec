@@ -95,7 +95,7 @@ export function TranscriptionPreference({ profile }: { profile: UserProfile }) {
   const unknown = uncertain || !available || pending === undefined;
   return (
     <div className="form-field">
-      <label className="form-label">
+      <label className="form-label choice-label">
         <input
           type="checkbox"
           checked={pending?.autoTranscribeNewVideos ?? confirmed?.autoTranscribeNewVideos ?? false}

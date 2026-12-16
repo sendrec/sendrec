@@ -145,12 +145,18 @@ input:focus-visible {
   gap: 4px;
 }
 
+.settings-section .choice-label {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+
 .settings-section label > span {
   color: var(--color-text-secondary);
   font-size: 14px;
 }
 
-.settings-section input,
+.settings-section input:where(.form-input, .delivery-search),
 .settings-section select,
 .settings-section textarea {
   background: var(--color-bg);
@@ -164,13 +170,13 @@ input:focus-visible {
   transition: border-color 0.15s ease;
 }
 
-.settings-section input:hover,
+.settings-section input:where(.form-input, .delivery-search):hover,
 .settings-section select:hover,
 .settings-section textarea:hover {
   border-color: var(--color-border-hover);
 }
 
-.settings-section input:focus,
+.settings-section input:where(.form-input, .delivery-search):focus,
 .settings-section select:focus,
 .settings-section textarea:focus {
   outline: none;
@@ -1238,7 +1244,8 @@ textarea.form-input {
   transition: all 0.15s ease;
 }
 
-.theme-option:focus-within {
+.theme-option:focus-within,
+.logo-section-controls label:has(:focus-visible) {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
 }
@@ -1255,12 +1262,14 @@ textarea.form-input {
   font-weight: 600;
 }
 
-/* Settings page — Visually hidden radio input */
+/* Keep accessible names and keyboard controls available without a pointer target. */
 .sr-only {
   position: absolute;
-  opacity: 0;
-  width: 0;
-  height: 0;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 /* Settings page — Section separator */

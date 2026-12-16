@@ -107,8 +107,9 @@ export function NotificationSection({
         </p>
 
         <div className="form-field">
-          <label className="form-label">Slack webhook URL</label>
+          <label htmlFor="slack-webhook-url" className="form-label">Slack webhook URL</label>
           <input
+            id="slack-webhook-url"
             type="url"
             className="form-input"
             value={slackWebhookUrl}
