@@ -126,13 +126,11 @@ func (c *AIClient) GenerateSummary(ctx context.Context, transcript, language str
 
 func parseSummaryJSON(content string) (*SummaryResult, error) {
 	var result SummaryResult
-	if err := json.Unmarshal([]byte(content), &result); err == nil {
-		return &result, nil
-	}
-
-	stripped := stripMarkdownFences(content)
-	if err := json.Unmarshal([]byte(stripped), &result); err != nil {
+	if err := json.Unmarshal([]byte(stripMarkdownFences(content)), &result); err != nil {
 		return nil, fmt.Errorf("parse summary JSON: %w", err)
+	}
+	if strings.TrimSpace(result.Summary) == "" {
+		return nil, fmt.Errorf("AI API returned an empty summary")
 	}
 
 	return &result, nil
