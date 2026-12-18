@@ -231,6 +231,35 @@ func TestProcessNextSummary_NoPendingJobs(t *testing.T) {
 }
 
 func TestProcessNextSummary_AIFailure(t *testing.T) {
+	checkSummaryFailure(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"error":"internal server error"}`))
+	})
+}
+
+func TestProcessNextSummary_RejectsEmptySummary(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		content string
+	}{
+		{"missing", `{}`},
+		{"null", `{"summary":null}`},
+		{"empty", `{"summary":"","chapters":null}`},
+		{"whitespace", `{"summary":" \t\n","chapters":[{"title":"Intro","start":0}]}`},
+		{"fenced", "```json\n{\"summary\":\"\"}\n```"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checkSummaryFailure(t, func(w http.ResponseWriter, r *http.Request) {
+				_ = json.NewEncoder(w).Encode(chatResponse{
+					Choices: []chatChoice{{Message: chatMessage{Role: "assistant", Content: tc.content}}},
+				})
+			})
+		})
+	}
+}
+
+func checkSummaryFailure(t *testing.T, handler http.HandlerFunc) {
+	t.Helper()
 	mock, err := pgxmock.NewPool()
 	if err != nil {
 		t.Fatal(err)
@@ -243,10 +272,7 @@ func TestProcessNextSummary_AIFailure(t *testing.T) {
 	}
 	transcriptJSON, _ := json.Marshal(segments)
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusInternalServerError)
-		_, _ = w.Write([]byte(`{"error":"internal server error"}`))
-	}))
+	server := httptest.NewServer(handler)
 	defer server.Close()
 
 	ai := NewAIClient(server.URL, "test-key", "test-model", 0)
