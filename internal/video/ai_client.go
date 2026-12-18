@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -124,13 +125,15 @@ func (c *AIClient) GenerateSummary(ctx context.Context, transcript, language str
 	return parseSummaryJSON(content)
 }
 
+var errEmptySummary = errors.New("AI API returned an empty summary")
+
 func parseSummaryJSON(content string) (*SummaryResult, error) {
 	var result SummaryResult
 	if err := json.Unmarshal([]byte(stripMarkdownFences(content)), &result); err != nil {
 		return nil, fmt.Errorf("parse summary JSON: %w", err)
 	}
 	if strings.TrimSpace(result.Summary) == "" {
-		return nil, fmt.Errorf("AI API returned an empty summary")
+		return nil, errEmptySummary
 	}
 
 	return &result, nil
