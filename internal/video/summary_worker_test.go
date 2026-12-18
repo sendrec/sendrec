@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/pashagolub/pgxmock/v6"
@@ -231,25 +232,33 @@ func TestProcessNextSummary_NoPendingJobs(t *testing.T) {
 }
 
 func TestProcessNextSummary_AIFailure(t *testing.T) {
-	checkSummaryFailure(t, func(w http.ResponseWriter, r *http.Request) {
+	checkSummaryStatus(t, []string{"Hello", "world"}, "failed", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 		_, _ = w.Write([]byte(`{"error":"internal server error"}`))
 	})
 }
 
 func TestProcessNextSummary_RejectsEmptySummary(t *testing.T) {
+	long := []string{strings.Repeat("a", 25), strings.Repeat("b", 26)}
 	for _, tc := range []struct {
 		name    string
 		content string
+		texts   []string
+		want    string
 	}{
-		{"missing", `{}`},
-		{"null", `{"summary":null}`},
-		{"empty", `{"summary":"","chapters":null}`},
-		{"whitespace", `{"summary":" \t\n","chapters":[{"title":"Intro","start":0}]}`},
-		{"fenced", "```json\n{\"summary\":\"\"}\n```"},
+		{"missing", `{}`, long, "failed"},
+		{"null", `{"summary":null}`, long, "failed"},
+		{"51 characters", `{"summary":"","chapters":null}`, long, "failed"},
+		{"whitespace", `{"summary":" \t\n","chapters":[{"title":"Intro","start":0}]}`, long, "failed"},
+		{"fenced", "```json\n{\"summary\":\"\"}\n```", long, "failed"},
+		{"6 characters", `{"summary":""}`, []string{"One", "two"}, "too_short"},
+		{"28 characters", `{"summary":"  "}`, []string{strings.Repeat("a", 14), strings.Repeat("b", 14)}, "too_short"},
+		{"44 characters", `{"summary":"","chapters":null}`, []string{"Hello world", "Hello world", "Hello world", "Hello world"}, "too_short"},
+		{"50 trimmed characters", `{"summary":""}`, []string{"  " + strings.Repeat("é", 25), strings.Repeat("界", 25) + "\n"}, "too_short"},
+		{"malformed response", `not JSON`, []string{"One", "two"}, "failed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			checkSummaryFailure(t, func(w http.ResponseWriter, r *http.Request) {
+			checkSummaryStatus(t, tc.texts, tc.want, func(w http.ResponseWriter, r *http.Request) {
 				_ = json.NewEncoder(w).Encode(chatResponse{
 					Choices: []chatChoice{{Message: chatMessage{Role: "assistant", Content: tc.content}}},
 				})
@@ -258,7 +267,7 @@ func TestProcessNextSummary_RejectsEmptySummary(t *testing.T) {
 	}
 }
 
-func checkSummaryFailure(t *testing.T, handler http.HandlerFunc) {
+func checkSummaryStatus(t *testing.T, texts []string, want string, handler http.HandlerFunc) {
 	t.Helper()
 	mock, err := pgxmock.NewPool()
 	if err != nil {
@@ -266,9 +275,9 @@ func checkSummaryFailure(t *testing.T, handler http.HandlerFunc) {
 	}
 	defer mock.Close()
 
-	segments := []TranscriptSegment{
-		{Start: 0, End: 10, Text: "Hello world."},
-		{Start: 10, End: 20, Text: "More content here."},
+	segments := make([]TranscriptSegment, len(texts))
+	for i, text := range texts {
+		segments[i] = TranscriptSegment{Start: float64(i), End: float64(i + 1), Text: text}
 	}
 	transcriptJSON, _ := json.Marshal(segments)
 
@@ -288,9 +297,8 @@ func checkSummaryFailure(t *testing.T, handler http.HandlerFunc) {
 				AddRow("vid-1", transcriptJSON, "auto", 2, "source.vtt"),
 		)
 
-	// Mark as failed
 	mock.ExpectExec(`UPDATE videos SET summary_status =`).
-		WithArgs("vid-1", 2, "source.vtt", "failed").
+		WithArgs("vid-1", 2, "source.vtt", want).
 		WillReturnResult(pgxmock.NewResult("UPDATE", 1))
 
 	processNextSummary(context.Background(), mock, ai)

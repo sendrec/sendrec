@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/sendrec/sendrec/internal/database"
@@ -46,6 +48,18 @@ func formatTranscriptForLLM(segments []TranscriptSegment) string {
 		result += line
 	}
 	return result
+}
+
+func isShortTranscript(segments []TranscriptSegment) bool {
+	const maxShortTranscriptChars = 50
+	chars := 0
+	for _, seg := range segments {
+		chars += utf8.RuneCountInString(strings.TrimSpace(seg.Text))
+		if chars > maxShortTranscriptChars {
+			return false
+		}
+	}
+	return true
 }
 
 func processNextSummary(ctx context.Context, db database.DBTX, ai *AIClient) {
@@ -95,6 +109,10 @@ func processNextSummary(ctx context.Context, db database.DBTX, ai *AIClient) {
 	transcript := formatTranscriptForLLM(segments)
 	result, err := ai.GenerateSummary(ctx, transcript, resolveLanguageName(language))
 	if err != nil {
+		if errors.Is(err, errEmptySummary) && isShortTranscript(segments) {
+			markSummaryStatus(ctx, db, source, "too_short")
+			return
+		}
 		slog.Error("summary-worker: AI generation failed", "video_id", source.videoID, "error", err)
 		markSummaryStatus(ctx, db, source, "failed")
 		return
