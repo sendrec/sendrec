@@ -43,11 +43,12 @@ func NewAIClient(baseURL, apiKey, model string, timeout time.Duration) *AIClient
 	}
 }
 
-const summarySystemPrompt = `You are a video content analyzer. Given a timestamped transcript, produce a JSON object with:
+const summarySystemPrompt = `You are a video content analyzer. Given a timestamped transcript, produce a JSON object with these fields, in this order:
+- "language": The dominant language of the transcript, in English (e.g. "English", "German"). Decide it from the transcript's own words.
 - "summary": A 2-3 sentence overview of what the video covers.
 - "chapters": An array of objects with "title" (string, 3-6 words) and "start" (number, seconds from transcript timestamps) marking major topic changes. Include 2-8 chapters depending on video length. The first chapter should start at 0.
 
-First, identify the dominant language of the transcript. Then write the summary and every chapter title in that exact same language — do not translate, do not mix languages.
+Write the summary and every chapter title in exactly the language you put in "language" — do not translate, do not mix languages.
 Return ONLY valid JSON, no markdown formatting.`
 
 type chatMessage struct {
