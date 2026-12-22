@@ -409,10 +409,10 @@ func TestTranscriptRoutesDoNotShadow(t *testing.T) {
 	// GET must reach GetTranscript, not be shadowed by a separate Route
 	// subtree registered for POST under the same path.
 	mock.ExpectQuery(`SELECT transcript_status, transcript_json FROM videos WHERE id = \$1 AND user_id = \$2 AND organization_id IS NULL AND status != 'deleted'`).
-		WithArgs("video-1", "user-1").
+		WithArgs("11111111-1111-4111-8111-111111111111", "user-1").
 		WillReturnError(pgx.ErrNoRows)
 
-	getReq := httptest.NewRequest(http.MethodGet, "/api/videos/video-1/transcript", nil)
+	getReq := httptest.NewRequest(http.MethodGet, "/api/videos/11111111-1111-4111-8111-111111111111/transcript", nil)
 	getReq.Header.Set("Authorization", "Bearer "+token)
 	getRec := httptest.NewRecorder()
 	srv.ServeHTTP(getRec, getReq)
@@ -439,10 +439,10 @@ func TestTranscriptRoutesDoNotShadow(t *testing.T) {
 	}
 
 	mock.ExpectQuery(`SELECT user_id, share_token, media_version FROM videos WHERE id = \$1 AND user_id = \$2 AND organization_id IS NULL AND status = 'ready'`).
-		WithArgs("video-1", "user-1").
+		WithArgs("11111111-1111-4111-8111-111111111111", "user-1").
 		WillReturnRows(pgxmock.NewRows([]string{"user_id", "share_token", "media_version"}).AddRow("user-1", "tok", 0))
 
-	postReq := httptest.NewRequest(http.MethodPost, "/api/videos/video-1/transcript", &buf)
+	postReq := httptest.NewRequest(http.MethodPost, "/api/videos/11111111-1111-4111-8111-111111111111/transcript", &buf)
 	postReq.Header.Set("Content-Type", mw.FormDataContentType())
 	postReq.Header.Set("Authorization", "Bearer "+token)
 	postRec := httptest.NewRecorder()
@@ -454,6 +454,37 @@ func TestTranscriptRoutesDoNotShadow(t *testing.T) {
 
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Errorf("unmet pgxmock expectations: %v", err)
+	}
+}
+
+// The ids are uuid columns, so anything else names no video or comment. Letting
+// it reach the database turned it into a 500; the mock expects no query.
+func TestVideoRoutesRejectMalformedIDs(t *testing.T) {
+	srv, mock := newServerWithDB(t)
+	token, err := auth.GenerateAccessToken("test-secret", "user-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const videoID = "11111111-1111-4111-8111-111111111111"
+
+	for _, route := range []struct{ method, path, body string }{
+		{http.MethodGet, "/api/videos/not-a-uuid", ""},
+		{http.MethodPut, "/api/videos/not-a-uuid/transcript-hidden", `{"transcriptHidden":true}`},
+		{http.MethodPut, "/api/videos/not-a-uuid/download-enabled", `{"downloadEnabled":true}`},
+		{http.MethodGet, "/api/videos/not-a-uuid/transcript", ""},
+		{http.MethodDelete, "/api/videos/" + videoID + "/comments/not-a-uuid", ""},
+	} {
+		req := httptest.NewRequest(route.method, route.path, strings.NewReader(route.body))
+		req.Header.Set("Authorization", "Bearer "+token)
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), `"error"`) {
+			t.Errorf("%s %s: expected a JSON 404, got %d %s", route.method, route.path, rec.Code, rec.Body.String())
+		}
+	}
+
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Error(err)
 	}
 }
 
@@ -485,10 +516,10 @@ func TestUploadTranscriptRouteAcceptsBodyOverGenericLimit(t *testing.T) {
 	}
 
 	mock.ExpectQuery(`SELECT user_id, share_token, media_version FROM videos WHERE id = \$1 AND user_id = \$2 AND organization_id IS NULL AND status = 'ready'`).
-		WithArgs("video-1", "user-1").
+		WithArgs("11111111-1111-4111-8111-111111111111", "user-1").
 		WillReturnRows(pgxmock.NewRows([]string{"user_id", "share_token", "media_version"}).AddRow("user-1", "tok", 0))
 
-	req := httptest.NewRequest(http.MethodPost, "/api/videos/video-1/transcript", &buf)
+	req := httptest.NewRequest(http.MethodPost, "/api/videos/11111111-1111-4111-8111-111111111111/transcript", &buf)
 	req.Header.Set("Content-Type", mw.FormDataContentType())
 	req.Header.Set("Authorization", "Bearer "+token)
 
