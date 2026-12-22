@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
 	"github.com/sendrec/sendrec/internal/httputil"
 	"github.com/sendrec/sendrec/internal/languages"
 )
@@ -83,19 +85,70 @@ func (h *Handler) SetTranscriptHidden(w http.ResponseWriter, r *http.Request) {
 	}
 
 	where, args := orgRowFilter(r.Context(), videoID, []any{*req.TranscriptHidden}, "AND status != 'deleted'")
-	tag, err := h.db.Exec(r.Context(),
-		`UPDATE videos SET transcript_hidden = $1 WHERE `+where, args...,
-	)
+	var userID, shareToken string
+	var transcriptKey *string
+	var segmentsJSON []byte
+	err := h.db.QueryRow(r.Context(),
+		`UPDATE videos SET transcript_hidden = $1 WHERE `+where+`
+		 RETURNING user_id, share_token, transcript_key, transcript_json`, args...,
+	).Scan(&userID, &shareToken, &transcriptKey, &segmentsJSON)
+	if errors.Is(err, pgx.ErrNoRows) {
+		httputil.WriteError(w, http.StatusNotFound, "video not found")
+		return
+	}
 	if err != nil {
 		httputil.WriteError(w, http.StatusInternalServerError, "could not update transcript visibility")
 		return
 	}
-	if tag.RowsAffected() == 0 {
-		httputil.WriteError(w, http.StatusNotFound, "video not found")
-		return
+
+	// The video is hidden either way. If this fails, links already handed out
+	// run to their one-hour expiry.
+	if *req.TranscriptHidden && transcriptKey != nil {
+		if err := h.revokeTranscriptLinks(r.Context(), videoID, userID, shareToken, *transcriptKey, segmentsJSON); err != nil {
+			slog.Error("transcript-hidden: could not revoke issued subtitle links", "video_id", videoID, "error", err)
+		}
 	}
 
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// revokeTranscriptLinks moves the subtitles to a new key and deletes the old
+// object. A presigned URL can't be withdrawn, only left with nothing to serve.
+func (h *Handler) revokeTranscriptLinks(ctx context.Context, videoID, userID, shareToken, oldKey string, segmentsJSON []byte) error {
+	// A client that disconnects must not leave the old links working.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+
+	var segments []TranscriptSegment
+	if err := json.Unmarshal(segmentsJSON, &segments); err != nil {
+		return err
+	}
+	newKey := replacementFileKey(transcriptFileKey(userID, shareToken), ".vtt")
+	if err := recordReplacementAttempt(ctx, h.db, newKey); err != nil {
+		return err
+	}
+	if err := h.uploadTranscriptVTT(ctx, newKey, segmentsToVTT(segments)); err != nil {
+		discardReplacement(ctx, h.db, newKey)
+		return err
+	}
+	// Running AI jobs only save against the key they started from, so they are
+	// queued again instead of waiting to be found stuck.
+	published, err := publishUpload(ctx, h.db, "transcript_key",
+		`UPDATE videos SET transcript_key = $2,
+		     summary_status = CASE WHEN summary_status = 'processing' THEN 'pending' ELSE summary_status END,
+		     document_status = CASE WHEN document_status = 'processing' THEN 'pending' ELSE document_status END
+		 WHERE id = $1 AND transcript_key = $3 AND status != 'deleted'`,
+		videoID, newKey, oldKey)
+	if err != nil {
+		discardReplacement(ctx, h.db, newKey)
+		return err
+	}
+	if !published {
+		discardReplacement(ctx, h.db, newKey)
+	}
+	// No video uses the old key now. The record lets the sweep retry a failed delete.
+	discardReplacement(ctx, h.db, oldKey)
+	return h.storage.DeleteObject(ctx, oldKey)
 }
 
 func (h *Handler) SetEmailGate(w http.ResponseWriter, r *http.Request) {

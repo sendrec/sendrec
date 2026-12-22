@@ -3,6 +3,7 @@ package video
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -110,4 +111,85 @@ func TestTranscriptHidden_DB_RemovesTranscriptFromPublicSurfacesOnly(t *testing.
 	owner(http.MethodGet, missing+"/document", nil, http.StatusNotFound)
 	// An empty body must not silently reveal a hidden transcript.
 	owner(http.MethodPut, "/api/videos/"+videoID+"/transcript-hidden", []byte(`{}`), http.StatusBadRequest)
+}
+
+// A subtitle link signed before the hide is valid for an hour. It can't be
+// revoked, so the object behind it has to go.
+func TestTranscriptHidden_DB_KillsSubtitleLinksAlreadyIssued(t *testing.T) {
+	const oldKey = "hide/captions.vtt"
+	for _, tc := range []struct {
+		name        string
+		storage     *mockStorage
+		wantRotated bool
+	}{
+		{"rotates", &mockStorage{}, true},
+		{"delete fails", &mockStorage{deleteFailKey: oldKey}, true},
+		{"upload fails", &mockStorage{uploadFileErr: errors.New("storage down")}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pool := accountDB(t)
+			ctx := context.Background()
+			tc.storage.deleteCalled = make(chan string, 10)
+			if _, err := pool.Exec(ctx,
+				`INSERT INTO users (id, email, password, name) VALUES ($1, 'hide-links@example.com', 'x', 'Owner')`, testUserID); err != nil {
+				t.Fatal(err)
+			}
+			var videoID string
+			if err := pool.QueryRow(ctx,
+				`INSERT INTO videos (user_id, title, file_key, share_token, content_type, status,
+				     transcript_key, transcript_json, transcript_status, summary_status, summary_started_at, document, document_status)
+				 VALUES ($1, 'v', 'hide/file.mp4', 'hidelinks001', 'video/mp4', 'ready',
+				     $2, '[{"start":0,"end":2,"text":"spoken-words"}]', 'ready', 'processing', now(), 'the-document', 'ready')
+				 RETURNING id`, testUserID, oldKey).Scan(&videoID); err != nil {
+				t.Fatal(err)
+			}
+
+			h := NewHandler(pool, tc.storage, testBaseURL, 0, 0, 0, 0, testHMACSecret, false)
+			r := chi.NewRouter()
+			r.With(newAuthMiddleware()).Put("/api/videos/{id}/transcript-hidden", h.SetTranscriptHidden)
+			rec := httptest.NewRecorder()
+			r.ServeHTTP(rec, authenticatedRequest(t, http.MethodPut, "/api/videos/"+videoID+"/transcript-hidden", []byte(`{"transcriptHidden":true}`)))
+			if rec.Code != http.StatusNoContent {
+				t.Fatalf("hide: %d %s", rec.Code, rec.Body.String())
+			}
+
+			var key, summaryStatus, documentStatus string
+			var hidden bool
+			if err := pool.QueryRow(ctx,
+				`SELECT transcript_key, transcript_hidden, summary_status, document_status FROM videos WHERE id = $1`, videoID,
+			).Scan(&key, &hidden, &summaryStatus, &documentStatus); err != nil {
+				t.Fatal(err)
+			}
+			if !hidden {
+				t.Error("video is not hidden")
+			}
+			if (key != oldKey) != tc.wantRotated {
+				t.Errorf("transcript_key = %q, rotated should be %v", key, tc.wantRotated)
+			}
+			if documentStatus != "ready" {
+				t.Errorf("finished document was reset to %q", documentStatus)
+			}
+			if !tc.wantRotated {
+				if len(tc.storage.deleteCalled) != 0 {
+					t.Error("deleted an object the video still uses")
+				}
+				return
+			}
+			// The running summary job is tied to the old key and can't save.
+			if summaryStatus != "pending" {
+				t.Errorf("summary_status = %q, want pending", summaryStatus)
+			}
+			if len(tc.storage.deleteCalled) != 1 || <-tc.storage.deleteCalled != oldKey {
+				t.Error("the object behind the issued links was not deleted")
+			}
+			var due bool
+			if err := pool.QueryRow(ctx,
+				`SELECT delete_after <= now() FROM retired_objects WHERE key = $1`, oldKey).Scan(&due); err != nil {
+				t.Fatal(err)
+			}
+			if !due {
+				t.Error("the old object is not due for the next sweep")
+			}
+		})
+	}
 }
