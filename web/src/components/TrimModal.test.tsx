@@ -12,7 +12,6 @@ vi.mock("../api/client", () => ({
 
 const defaultProps = {
   videoId: "v1",
-  shareToken: "abc123",
   duration: 120,
   onClose: vi.fn(),
   onTrimStarted: vi.fn(),
@@ -25,6 +24,15 @@ describe("TrimModal", () => {
     defaultProps.onTrimStarted.mockReset();
     // First call fetches the video download URL
     mockApiFetch.mockResolvedValueOnce({ downloadUrl: "https://s3.example.com/video.webm" });
+    // Second call fetches the transcript
+    mockApiFetch.mockResolvedValueOnce({ segments: [{ start: 0, end: 5, text: "Opening words" }] });
+  });
+
+  it("loads the transcript from the owner's endpoint", async () => {
+    render(<TrimModal {...defaultProps} />);
+
+    expect(await screen.findByText(/Opening words/)).toBeInTheDocument();
+    expect(mockApiFetch).toHaveBeenCalledWith("/api/videos/v1/transcript");
   });
 
   it("has dialog role", async () => {

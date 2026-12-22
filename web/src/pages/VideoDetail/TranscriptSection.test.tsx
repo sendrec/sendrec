@@ -51,6 +51,19 @@ function renderSection(
   );
 }
 
+describe("TranscriptSection document", () => {
+  it("opens the document through the owner's endpoint, not the public one", async () => {
+    mockApiFetch.mockReset();
+    mockApiFetch.mockResolvedValueOnce({ document: "Generated text" });
+    renderSection({ documentStatus: "ready", transcriptHidden: true });
+
+    await userEvent.setup().click(screen.getByRole("button", { name: "View" }));
+
+    expect(await screen.findByText("Generated text")).toBeInTheDocument();
+    expect(mockApiFetch).toHaveBeenCalledWith("/api/videos/video-1/document");
+  });
+});
+
 describe("TranscriptSection upload", () => {
   beforeEach(() => {
     mockApiFetch.mockReset();

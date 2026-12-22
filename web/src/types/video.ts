@@ -21,6 +21,7 @@ export interface Video {
   commentCount: number;
   transcriptStatus: string;
   viewNotification: string | null;
+  transcriptHidden: boolean;
   downloadEnabled: boolean;
   emailGateEnabled: boolean;
   ctaText: string | null;

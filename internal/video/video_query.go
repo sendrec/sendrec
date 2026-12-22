@@ -41,6 +41,7 @@ type listItem struct {
 	CommentMode           string             `json:"commentMode"`
 	CommentCount          int64              `json:"commentCount"`
 	TranscriptStatus      string             `json:"transcriptStatus"`
+	TranscriptHidden      bool               `json:"transcriptHidden"`
 	ViewNotification      *string            `json:"viewNotification"`
 	DownloadEnabled       bool               `json:"downloadEnabled"`
 	CtaText               *string            `json:"ctaText"`
@@ -298,7 +299,8 @@ func scopedVideosQuery(ctx context.Context) (string, []any) {
 		      WHERE vt.video_id = v.id), '[]'::json) AS tags_json,
 		    COALESCE((SELECT json_agg(json_build_object('id', p.id, 'title', p.title) ORDER BY p.title)
 		      FROM playlist_videos pv JOIN playlists p ON p.id = pv.playlist_id
-		      WHERE pv.video_id = v.id), '[]'::json) AS playlists_json
+		      WHERE pv.video_id = v.id), '[]'::json) AS playlists_json,
+		    v.transcript_hidden
 		 FROM videos v
 		 WHERE v.status != 'deleted'`
 
@@ -316,7 +318,7 @@ func (h *Handler) scanListItem(ctx context.Context, row pgx.Row) (listItem, erro
 	var sharePassword *string
 	var tagsJSON string
 	var playlistsJSON string
-	if err := row.Scan(&item.ID, &item.Title, &item.Status, &item.Duration, &item.ShareToken, &createdAt, &shareExpiresAt, &item.ViewCount, &item.UniqueViewCount, &thumbnailKey, &sharePassword, &item.CommentMode, &item.CommentCount, &item.TranscriptStatus, &item.ViewNotification, &item.DownloadEnabled, &item.CtaText, &item.CtaUrl, &item.EmailGateEnabled, &item.SummaryStatus, &item.DocumentStatus, &item.SuggestedTitle, &item.FolderID, &item.TranscriptionLanguage, &item.NoiseReduction, &item.Pinned, &item.CaptureWarning, &tagsJSON, &playlistsJSON); err != nil {
+	if err := row.Scan(&item.ID, &item.Title, &item.Status, &item.Duration, &item.ShareToken, &createdAt, &shareExpiresAt, &item.ViewCount, &item.UniqueViewCount, &thumbnailKey, &sharePassword, &item.CommentMode, &item.CommentCount, &item.TranscriptStatus, &item.ViewNotification, &item.DownloadEnabled, &item.CtaText, &item.CtaUrl, &item.EmailGateEnabled, &item.SummaryStatus, &item.DocumentStatus, &item.SuggestedTitle, &item.FolderID, &item.TranscriptionLanguage, &item.NoiseReduction, &item.Pinned, &item.CaptureWarning, &tagsJSON, &playlistsJSON, &item.TranscriptHidden); err != nil {
 		return listItem{}, err
 	}
 	if err := json.Unmarshal([]byte(tagsJSON), &item.Tags); err != nil {
@@ -380,14 +382,14 @@ func (h *Handler) Watch(w http.ResponseWriter, r *http.Request) {
 
 	err := h.db.QueryRow(r.Context(),
 		`SELECT v.id, v.title, v.duration, v.file_key, u.name, v.created_at, v.share_expires_at, v.thumbnail_key, v.share_password,
-		        v.transcript_key, v.transcript_json, v.transcript_status,
+		        CASE WHEN NOT v.transcript_hidden THEN v.transcript_key END, CASE WHEN NOT v.transcript_hidden THEN v.transcript_json END, CASE WHEN v.transcript_hidden THEN 'none' ELSE v.transcript_status END,
 		        v.user_id, u.email, v.view_notification, v.content_type,
 		        ub.company_name, ub.logo_key, ub.color_background, ub.color_surface, ub.color_text, ub.color_accent, ub.footer_text, ub.custom_css,
 		        ob.company_name, ob.logo_key, ob.color_background, ob.color_surface, ob.color_text, ob.color_accent, ob.footer_text, ob.custom_css,
 		        v.branding_company_name, v.branding_logo_key, v.branding_color_background, v.branding_color_surface, v.branding_color_text, v.branding_color_accent, v.branding_footer_text,
 		        v.cta_text, v.cta_url,
-		        v.summary, v.chapters, v.summary_status,
-		        v.document, v.document_status,
+		        CASE WHEN NOT v.transcript_hidden THEN v.summary END, CASE WHEN NOT v.transcript_hidden THEN v.chapters END, CASE WHEN v.transcript_hidden THEN 'none' ELSE v.summary_status END,
+		        CASE WHEN NOT v.transcript_hidden THEN v.document END, CASE WHEN v.transcript_hidden THEN 'none' ELSE v.document_status END,
 		        v.organization_id, v.email_gate_enabled
 		 FROM videos v
 		 JOIN users u ON u.id = v.user_id
@@ -671,6 +673,22 @@ func (h *Handler) GetTranscript(w http.ResponseWriter, r *http.Request) {
 		"status":   status,
 		"segments": segments,
 	})
+}
+
+func (h *Handler) GetDocument(w http.ResponseWriter, r *http.Request) {
+	videoID := chi.URLParam(r, "id")
+
+	where, args := orgRowFilter(r.Context(), videoID, nil, "AND status != 'deleted'")
+	var document string
+	err := h.db.QueryRow(r.Context(),
+		`SELECT COALESCE(document, '') FROM videos WHERE `+where, args...,
+	).Scan(&document)
+	if err != nil {
+		httputil.WriteError(w, http.StatusNotFound, "video not found")
+		return
+	}
+
+	httputil.WriteJSON(w, http.StatusOK, map[string]string{"document": document})
 }
 
 func (h *Handler) WatchDownload(w http.ResponseWriter, r *http.Request) {

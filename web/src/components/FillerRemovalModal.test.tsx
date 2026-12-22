@@ -12,44 +12,24 @@ vi.mock("../api/client", () => ({
 
 const defaultProps = {
   videoId: "v1",
-  shareToken: "abc123",
   duration: 120,
   onClose: vi.fn(),
   onRemovalStarted: vi.fn(),
 };
 
-function makeMockWatchResponse(segments: { start: number; end: number; text: string }[]) {
-  return {
-    title: "Test Video",
-    videoUrl: "https://example.com/video.mp4",
-    duration: 120,
-    creator: "Test User",
-    createdAt: "2026-01-01T00:00:00Z",
-    contentType: "video/mp4",
-    transcriptStatus: "ready",
-    segments,
-    branding: {},
-    summaryStatus: "none",
-  };
-}
-
 describe("FillerRemovalModal", () => {
-  let originalFetch: typeof globalThis.fetch;
-
   beforeEach(() => {
-    originalFetch = globalThis.fetch;
     mockApiFetch.mockReset();
     defaultProps.onClose = vi.fn();
     defaultProps.onRemovalStarted = vi.fn();
   });
 
   afterEach(() => {
-    globalThis.fetch = originalFetch;
     vi.restoreAllMocks();
   });
 
   it("has dialog role", () => {
-    globalThis.fetch = vi.fn().mockReturnValueOnce(new Promise(() => {}));
+    mockApiFetch.mockReturnValueOnce(new Promise(() => {}));
     render(<FillerRemovalModal {...defaultProps} />);
     expect(screen.getByRole("dialog")).toBeInTheDocument();
   });
@@ -63,16 +43,15 @@ describe("FillerRemovalModal", () => {
       { start: 9.2, end: 15, text: " So the first feature is..." },
     ];
 
-    globalThis.fetch = vi.fn().mockResolvedValueOnce({
-      ok: true,
-      json: () => Promise.resolve(makeMockWatchResponse(segments)),
-    });
+    mockApiFetch.mockResolvedValueOnce({ status: "ready", segments });
 
     render(<FillerRemovalModal {...defaultProps} />);
 
     await waitFor(() => {
       expect(screen.getByText(/Found 2 filler words/)).toBeInTheDocument();
     });
+    // The public watch API omits a hidden transcript.
+    expect(mockApiFetch).toHaveBeenCalledWith("/api/videos/v1/transcript");
   });
 
   it("does not flag segments with mixed content", async () => {
@@ -82,10 +61,7 @@ describe("FillerRemovalModal", () => {
       { start: 6, end: 10, text: " The second feature is great." },
     ];
 
-    globalThis.fetch = vi.fn().mockResolvedValueOnce({
-      ok: true,
-      json: () => Promise.resolve(makeMockWatchResponse(segments)),
-    });
+    mockApiFetch.mockResolvedValueOnce({ status: "ready", segments });
 
     render(<FillerRemovalModal {...defaultProps} />);
 
@@ -101,10 +77,7 @@ describe("FillerRemovalModal", () => {
       { start: 10, end: 15, text: " Thank you for watching." },
     ];
 
-    globalThis.fetch = vi.fn().mockResolvedValueOnce({
-      ok: true,
-      json: () => Promise.resolve(makeMockWatchResponse(segments)),
-    });
+    mockApiFetch.mockResolvedValueOnce({ status: "ready", segments });
 
     render(<FillerRemovalModal {...defaultProps} />);
 
@@ -123,10 +96,7 @@ describe("FillerRemovalModal", () => {
       { start: 9.2, end: 15, text: " So the first feature is..." },
     ];
 
-    globalThis.fetch = vi.fn().mockResolvedValueOnce({
-      ok: true,
-      json: () => Promise.resolve(makeMockWatchResponse(segments)),
-    });
+    mockApiFetch.mockResolvedValueOnce({ status: "ready", segments });
 
     mockApiFetch.mockResolvedValueOnce(undefined); // remove-segments response
 
@@ -156,7 +126,7 @@ describe("FillerRemovalModal", () => {
   });
 
   it("shows loading state before transcript loads", () => {
-    globalThis.fetch = vi.fn().mockReturnValueOnce(new Promise(() => {}));
+    mockApiFetch.mockReturnValueOnce(new Promise(() => {}));
 
     render(<FillerRemovalModal {...defaultProps} />);
 
@@ -170,10 +140,7 @@ describe("FillerRemovalModal", () => {
       { start: 3, end: 4.5, text: " Um" },
     ];
 
-    globalThis.fetch = vi.fn().mockResolvedValueOnce({
-      ok: true,
-      json: () => Promise.resolve(makeMockWatchResponse(segments)),
-    });
+    mockApiFetch.mockResolvedValueOnce({ status: "ready", segments });
 
     render(<FillerRemovalModal {...defaultProps} />);
 
@@ -190,7 +157,7 @@ describe("FillerRemovalModal", () => {
   });
 
   it("has no accessibility violations", async () => {
-    globalThis.fetch = vi.fn().mockReturnValueOnce(new Promise(() => {}));
+    mockApiFetch.mockReturnValueOnce(new Promise(() => {}));
     const { container } = render(<FillerRemovalModal {...defaultProps} />);
     await expectNoA11yViolations(container);
   });

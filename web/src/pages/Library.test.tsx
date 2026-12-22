@@ -37,6 +37,7 @@ function makeVideo(overrides: Record<string, unknown> = {}) {
     commentCount: 0,
     transcriptStatus: "none",
     viewNotification: null,
+    transcriptHidden: false,
     downloadEnabled: true,
     emailGateEnabled: false,
     ctaText: null,

@@ -1122,7 +1122,6 @@ export function VideoDetail() {
       {showTrimModal && (
         <TrimModal
           videoId={video.id}
-          shareToken={video.shareToken}
           duration={video.duration}
           onClose={() => setShowTrimModal(false)}
           onTrimStarted={() => {
@@ -1138,7 +1137,6 @@ export function VideoDetail() {
       {showFillerModal && (
         <FillerRemovalModal
           videoId={video.id}
-          shareToken={video.shareToken}
           duration={video.duration}
           onClose={() => setShowFillerModal(false)}
           onRemovalStarted={() => {

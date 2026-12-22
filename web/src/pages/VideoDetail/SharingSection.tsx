@@ -81,6 +81,17 @@ export function SharingSection({
     );
   }
 
+  async function toggleTranscriptHidden() {
+    const newValue = !video.transcriptHidden;
+    await apiFetch(`/api/videos/${video.id}/transcript-hidden`, {
+      method: "PUT",
+      body: JSON.stringify({ transcriptHidden: newValue }),
+    });
+    onVideoUpdate((prev) =>
+      prev ? { ...prev, transcriptHidden: newValue } : prev,
+    );
+  }
+
   async function toggleEmailGate() {
     const newValue = !video.emailGateEnabled;
     await apiFetch(`/api/videos/${video.id}/email-gate`, {
@@ -418,6 +429,17 @@ export function SharingSection({
                 className={`detail-toggle${video.downloadEnabled ? " detail-toggle--active" : ""}`}
               >
                 {video.downloadEnabled ? "Enabled" : "Disabled"}
+              </button>
+            </div>
+
+            <div className="detail-setting-row">
+              <span className="detail-setting-label">Transcript</span>
+              <button
+                onClick={toggleTranscriptHidden}
+                title="Whether viewers see the transcript, subtitles, summary and chapters"
+                className={`detail-toggle${video.transcriptHidden ? "" : " detail-toggle--active"}`}
+              >
+                {video.transcriptHidden ? "Hidden" : "Visible"}
               </button>
             </div>
 

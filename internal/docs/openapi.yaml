@@ -304,6 +304,9 @@ components:
           nullable: true
           enum: [null, "off", "every", "digest"]
           description: Per-video notification override. Null means use account default.
+        transcriptHidden:
+          type: boolean
+          description: Whether the transcript and everything derived from it is hidden from viewers
         documentStatus:
           type: string
           enum: [none, pending, processing, ready, failed]
@@ -1011,6 +1014,13 @@ components:
           items:
             type: string
           maxItems: 10
+
+    SetTranscriptHiddenRequest:
+      type: object
+      required: [transcriptHidden]
+      properties:
+        transcriptHidden:
+          type: boolean
 
     SetDownloadEnabledRequest:
       type: object
@@ -4204,6 +4214,85 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Video not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/videos/{id}/transcript-hidden:
+    put:
+      tags: [Videos]
+      summary: Hide or show the transcript for viewers
+      description: Hides the transcript, subtitles, summary, chapters and document from the watch page, the embed and the public watch API. Nothing is deleted, and the owner still sees everything.
+      operationId: setTranscriptHidden
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetTranscriptHiddenRequest"
+      responses:
+        "204":
+          description: Transcript visibility updated
+        "400":
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Video not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/videos/{id}/document:
+    get:
+      tags: [Videos]
+      summary: Get the generated document
+      operationId: getDocument
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The document, empty when none was generated
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [document]
+                properties:
+                  document:
+                    type: string
         "401":
           description: Unauthorized
           content:

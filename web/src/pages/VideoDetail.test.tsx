@@ -98,6 +98,7 @@ function makeVideo(overrides: Record<string, unknown> = {}) {
     commentCount: 0,
     transcriptStatus: "none",
     viewNotification: null,
+    transcriptHidden: false,
     downloadEnabled: true,
     emailGateEnabled: false,
     ctaText: null,
@@ -528,6 +529,29 @@ describe("VideoDetail", () => {
           method: "PUT",
           body: JSON.stringify({ downloadEnabled: false }),
         },
+      );
+    });
+  });
+
+  it("hides the transcript from viewers and can show it again", async () => {
+    setupDefaultMocks();
+    mockApiFetch.mockResolvedValue(undefined);
+
+    renderVideoDetail("v1");
+
+    fireEvent.click(await screen.findByRole("button", { name: "Visible" }));
+    await waitFor(() => {
+      expect(mockApiFetch).toHaveBeenCalledWith(
+        "/api/videos/v1/transcript-hidden",
+        { method: "PUT", body: JSON.stringify({ transcriptHidden: true }) },
+      );
+    });
+
+    fireEvent.click(await screen.findByRole("button", { name: "Hidden" }));
+    await waitFor(() => {
+      expect(mockApiFetch).toHaveBeenCalledWith(
+        "/api/videos/v1/transcript-hidden",
+        { method: "PUT", body: JSON.stringify({ transcriptHidden: false }) },
       );
     });
   });
