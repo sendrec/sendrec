@@ -13,11 +13,13 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/sendrec/sendrec/internal/auth"
 	"github.com/sendrec/sendrec/internal/billing"
 	"github.com/sendrec/sendrec/internal/database"
 	"github.com/sendrec/sendrec/internal/docs"
 	"github.com/sendrec/sendrec/internal/geoip"
+	"github.com/sendrec/sendrec/internal/httputil"
 	"github.com/sendrec/sendrec/internal/integration"
 	"github.com/sendrec/sendrec/internal/organization"
 	"github.com/sendrec/sendrec/internal/ratelimit"
@@ -485,6 +487,7 @@ func (s *Server) routes() {
 			r.Group(func(r chi.Router) {
 				r.Use(s.authHandler.Middleware)
 				r.Use(organization.Middleware(s.db))
+				r.Use(requireUUIDParams)
 
 				// Read-only routes (viewer allowed)
 				r.Get("/limits", s.videoHandler.Limits)
@@ -551,6 +554,7 @@ func (s *Server) routes() {
 			r.Use(videoLimiter.Middleware)
 			r.Use(s.authHandler.Middleware)
 			r.Use(organization.Middleware(s.db))
+			r.Use(requireUUIDParams)
 			r.Get("/", s.videoHandler.GetTranscript)
 			r.With(maxBodySize(video.MaxTranscriptUploadBytes+1024), organization.RequireWriter).
 				Post("/", s.videoHandler.UploadTranscript)
@@ -653,6 +657,21 @@ func (s *Server) routes() {
 		spa := newSPAFileServer(s.webFS, s.analyticsScript, s.brandingName, s.brandingLogoURL, s.brandingColorAccent)
 		s.router.NotFound(spa.ServeHTTP)
 	}
+}
+
+// requireUUIDParams answers 404 when a path id can't be a uuid. The id columns
+// are uuids, so asking the database would fail with an error and a 500.
+func requireUUIDParams(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		for _, name := range []string{"id", "commentId"} {
+			var parsed pgtype.UUID
+			if value := chi.URLParam(r, name); value != "" && parsed.Scan(value) != nil {
+				httputil.WriteError(w, http.StatusNotFound, "not found")
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {

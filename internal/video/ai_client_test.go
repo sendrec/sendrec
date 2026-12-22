@@ -460,6 +460,11 @@ func TestGenerateSummary_EmptyLanguageOmitsHint(t *testing.T) {
 	if strings.Contains(receivedPrompt, "The transcript language is") {
 		t.Errorf("empty language should not add explicit language hint, got: %s", receivedPrompt)
 	}
+	// Without a hint the model has to commit to a language before it writes.
+	language, summary := strings.Index(receivedPrompt, `"language":`), strings.Index(receivedPrompt, `"summary":`)
+	if language < 0 || language > summary {
+		t.Errorf("prompt should ask for the language before the summary, got: %s", receivedPrompt)
+	}
 }
 
 func TestResolveLanguageName(t *testing.T) {
