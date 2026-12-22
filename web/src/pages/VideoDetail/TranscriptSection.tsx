@@ -123,8 +123,8 @@ export function TranscriptSection({
 
   async function viewDocument() {
     const version = captionVersion.current;
-    const data = await apiFetch<{ document?: string }>(
-      `/api/watch/${video.shareToken}`,
+    const data = await apiFetch<{ document: string }>(
+      `/api/videos/${video.id}/document`,
     );
     if (data?.document && version === captionVersion.current && video.id === currentVideoId.current) {
       setDocumentContent(data.document);

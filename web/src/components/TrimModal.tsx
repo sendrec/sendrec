@@ -6,13 +6,12 @@ import type { TranscriptSegment } from "../types/transcript";
 
 interface TrimModalProps {
   videoId: string;
-  shareToken: string;
   duration: number;
   onClose: () => void;
   onTrimStarted: () => void;
 }
 
-export function TrimModal({ videoId, shareToken, duration, onClose, onTrimStarted }: TrimModalProps) {
+export function TrimModal({ videoId, duration, onClose, onTrimStarted }: TrimModalProps) {
   const [startSeconds, setStartSeconds] = useState(0);
   const [endSeconds, setEndSeconds] = useState(duration);
   const [trimming, setTrimming] = useState(false);
@@ -34,13 +33,12 @@ export function TrimModal({ videoId, shareToken, duration, onClose, onTrimStarte
   }, [videoId]);
 
   useEffect(() => {
-    fetch(`/api/watch/${shareToken}`)
-      .then(resp => resp.ok ? resp.json() : null)
+    apiFetch<{ segments: TranscriptSegment[] }>(`/api/videos/${videoId}/transcript`)
       .then(data => {
         if (data?.segments) setSegments(data.segments);
       })
-      .catch(() => { /* password-protected or unavailable */ });
-  }, [shareToken]);
+      .catch(() => { /* trimming works without the transcript */ });
+  }, [videoId]);
 
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {

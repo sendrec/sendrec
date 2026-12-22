@@ -2072,13 +2072,13 @@ func (h *Handler) WatchPage(w http.ResponseWriter, r *http.Request) {
 
 	err := h.db.QueryRow(r.Context(),
 		`SELECT v.id, v.title, v.file_key, u.name, v.created_at, v.share_expires_at, v.thumbnail_key, v.share_password, v.comment_mode,
-		        v.transcript_key, v.transcript_json, v.transcript_status,
+		        CASE WHEN NOT v.transcript_hidden THEN v.transcript_key END, CASE WHEN NOT v.transcript_hidden THEN v.transcript_json END, CASE WHEN v.transcript_hidden THEN 'none' ELSE v.transcript_status END,
 		        v.user_id, u.email, v.view_notification, v.content_type,
 		        ub.company_name, ub.logo_key, ub.color_background, ub.color_surface, ub.color_text, ub.color_accent, ub.footer_text, ub.custom_css,
 		        ob.company_name, ob.logo_key, ob.color_background, ob.color_surface, ob.color_text, ob.color_accent, ob.footer_text, ob.custom_css,
 		        v.branding_company_name, v.branding_logo_key, v.branding_color_background, v.branding_color_surface, v.branding_color_text, v.branding_color_accent, v.branding_footer_text,
 		        v.download_enabled, v.cta_text, v.cta_url, v.email_gate_enabled,
-		        v.summary, v.chapters, v.summary_status, v.duration,
+		        CASE WHEN NOT v.transcript_hidden THEN v.summary END, CASE WHEN NOT v.transcript_hidden THEN v.chapters END, CASE WHEN v.transcript_hidden THEN 'none' ELSE v.summary_status END, v.duration,
 		        u.subscription_plan,
 		        v.status,
 		        v.organization_id

@@ -15,6 +15,10 @@ import (
 	"github.com/sendrec/sendrec/internal/languages"
 )
 
+type setTranscriptHiddenRequest struct {
+	TranscriptHidden *bool `json:"transcriptHidden"`
+}
+
 type setDownloadEnabledRequest struct {
 	DownloadEnabled bool `json:"downloadEnabled"`
 }
@@ -57,6 +61,33 @@ func (h *Handler) SetDownloadEnabled(w http.ResponseWriter, r *http.Request) {
 	)
 	if err != nil {
 		httputil.WriteError(w, http.StatusInternalServerError, "could not update download setting")
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		httputil.WriteError(w, http.StatusNotFound, "video not found")
+		return
+	}
+
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// SetTranscriptHidden hides the transcript, and everything derived from it, from
+// the public pages. Nothing is deleted, so it can be shown again.
+func (h *Handler) SetTranscriptHidden(w http.ResponseWriter, r *http.Request) {
+	videoID := chi.URLParam(r, "id")
+
+	var req setTranscriptHiddenRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.TranscriptHidden == nil {
+		httputil.WriteError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+
+	where, args := orgRowFilter(r.Context(), videoID, []any{*req.TranscriptHidden}, "AND status != 'deleted'")
+	tag, err := h.db.Exec(r.Context(),
+		`UPDATE videos SET transcript_hidden = $1 WHERE `+where, args...,
+	)
+	if err != nil {
+		httputil.WriteError(w, http.StatusInternalServerError, "could not update transcript visibility")
 		return
 	}
 	if tag.RowsAffected() == 0 {

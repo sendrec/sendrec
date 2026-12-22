@@ -6,7 +6,6 @@ import type { TranscriptSegment } from "../types/transcript";
 
 interface FillerRemovalModalProps {
   videoId: string;
-  shareToken: string;
   duration: number;
   onClose: () => void;
   onRemovalStarted: () => void;
@@ -14,7 +13,7 @@ interface FillerRemovalModalProps {
 
 const FILLER_PATTERN = /^\s*(?:um+|uh+|uhh+|hmm+|ah+|er+|you know|like|so|basically|actually|right|i mean)[.,!?\s]*$/i;
 
-export function FillerRemovalModal({ videoId, shareToken, onClose, onRemovalStarted }: FillerRemovalModalProps) {
+export function FillerRemovalModal({ videoId, onClose, onRemovalStarted }: FillerRemovalModalProps) {
   const [segments, setSegments] = useState<TranscriptSegment[]>([]);
   const [loadError, setLoadError] = useState(false);
   const [loaded, setLoaded] = useState(false);
@@ -26,13 +25,12 @@ export function FillerRemovalModal({ videoId, shareToken, onClose, onRemovalStar
   useFocusTrap(contentRef);
 
   useEffect(() => {
-    fetch(`/api/watch/${shareToken}`)
-      .then(resp => resp.ok ? resp.json() : null)
+    apiFetch<{ segments: TranscriptSegment[] }>(`/api/videos/${videoId}/transcript`)
       .then(data => {
         if (data?.segments) {
           setSegments(data.segments);
           const fillerIndices = new Set<number>();
-          (data.segments as TranscriptSegment[]).forEach((seg, i) => {
+          data.segments.forEach((seg, i) => {
             if (FILLER_PATTERN.test(seg.text)) fillerIndices.add(i);
           });
           setChecked(fillerIndices);
@@ -45,7 +43,7 @@ export function FillerRemovalModal({ videoId, shareToken, onClose, onRemovalStar
         setLoadError(true);
         setLoaded(true);
       });
-  }, [shareToken]);
+  }, [videoId]);
 
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
