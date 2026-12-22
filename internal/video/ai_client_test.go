@@ -215,7 +215,7 @@ func TestGenerateTitle(t *testing.T) {
 	defer server.Close()
 
 	client := NewAIClient(server.URL, "test-key", "gpt-4", 0)
-	title, err := client.GenerateTitle(context.Background(), "[00:00] Hello world\n[00:45] Testing patterns", "")
+	title, err := client.GenerateTitle(context.Background(), "[00:00] Hello world\n[00:45] Testing patterns", "English")
 
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -237,7 +237,7 @@ func TestGenerateTitle(t *testing.T) {
 		t.Errorf("messages[0].role = %q, want %q", receivedMessages[0].Role, "system")
 	}
 
-	if receivedMessages[0].Content != titleSystemPrompt {
+	if !strings.HasPrefix(receivedMessages[0].Content, titleSystemPrompt) {
 		t.Errorf("messages[0].content = %q, want titleSystemPrompt", receivedMessages[0].Content)
 	}
 }
@@ -255,7 +255,7 @@ func TestGenerateTitleTrimsQuotes(t *testing.T) {
 	defer server.Close()
 
 	client := NewAIClient(server.URL, "key", "model", 0)
-	title, err := client.GenerateTitle(context.Background(), "transcript", "")
+	title, err := client.GenerateTitle(context.Background(), "transcript", "English")
 
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -284,7 +284,7 @@ func TestGenerateTitleTruncates(t *testing.T) {
 	defer server.Close()
 
 	client := NewAIClient(server.URL, "key", "model", 0)
-	title, err := client.GenerateTitle(context.Background(), "transcript", "")
+	title, err := client.GenerateTitle(context.Background(), "transcript", "English")
 
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -317,7 +317,7 @@ func TestGenerateDocument(t *testing.T) {
 	defer server.Close()
 
 	client := NewAIClient(server.URL, "test-key", "gpt-4", 0)
-	result, err := client.GenerateDocument(context.Background(), "[00:00] Hello world\n[00:45] Testing patterns", "")
+	result, err := client.GenerateDocument(context.Background(), "[00:00] Hello world\n[00:45] Testing patterns", "English")
 
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -335,8 +335,8 @@ func TestGenerateDocument(t *testing.T) {
 		t.Errorf("messages[0].role = %q, want %q", receivedMessages[0].Role, "system")
 	}
 
-	if receivedMessages[0].Content != documentSystemPrompt {
-		t.Errorf("system prompt should be unmodified when no language specified")
+	if !strings.HasPrefix(receivedMessages[0].Content, documentSystemPrompt) {
+		t.Errorf("system prompt should start with the document prompt, got %q", receivedMessages[0].Content)
 	}
 
 	if receivedMessages[1].Content != "[00:00] Hello world\n[00:45] Testing patterns" {
@@ -360,7 +360,7 @@ func TestGenerateDocument_StripsFences(t *testing.T) {
 	defer server.Close()
 
 	client := NewAIClient(server.URL, "key", "model", 0)
-	result, err := client.GenerateDocument(context.Background(), "transcript", "")
+	result, err := client.GenerateDocument(context.Background(), "transcript", "English")
 
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -375,36 +375,53 @@ func TestGenerateDocument_StripsFences(t *testing.T) {
 	}
 }
 
-// The model names the language first so the rest follows it. That line is for the
-// model, not the reader.
-func TestGenerateDocument_LanguageLine(t *testing.T) {
-	for _, tc := range []struct{ name, reply, want string }{
-		{"stripped", "Language: English\n\n## Overview\n\nText.", "## Overview\n\nText."},
-		{"stripped when bold", "**Language:** English\n\n## Overview", "## Overview"},
-		{"stripped inside fences", "```markdown\nLanguage: English\n## Overview\n```", "## Overview"},
-		{"absent", "## Overview\n\nLanguage: a topic of the video.", "## Overview\n\nLanguage: a topic of the video."},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var prompt string
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				var req chatRequest
-				_ = json.NewDecoder(r.Body).Decode(&req)
-				prompt = req.Messages[0].Content
-				_ = json.NewEncoder(w).Encode(chatResponse{Choices: []chatChoice{{Message: chatMessage{Role: "assistant", Content: tc.reply}}}})
-			}))
-			defer server.Close()
+// Asked to work the language out while writing, the model often picked a wrong
+// one, so an unknown language is detected first and then stated in the prompt.
+func TestGenerate_DetectsUnknownLanguage(t *testing.T) {
+	generate := map[string]func(*AIClient) (string, error){
+		"title":    func(c *AIClient) (string, error) { return c.GenerateTitle(context.Background(), "transcript", "") },
+		"document": func(c *AIClient) (string, error) { return c.GenerateDocument(context.Background(), "transcript", "") },
+	}
+	for name, run := range generate {
+		for _, tc := range []struct {
+			detected string
+			wantErr  bool
+		}{
+			{`{"language":"German"}`, false},
+			{"```json\n{\"language\":\"German\"}\n```", false},
+			{`{"language":" "}`, true},
+			{"German", true},
+		} {
+			t.Run(name+" "+tc.detected, func(t *testing.T) {
+				var prompts []string
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					var req chatRequest
+					_ = json.NewDecoder(r.Body).Decode(&req)
+					prompts = append(prompts, req.Messages[0].Content)
+					reply := "Leuchtturm"
+					if len(prompts) == 1 {
+						reply = tc.detected
+					}
+					_ = json.NewEncoder(w).Encode(chatResponse{Choices: []chatChoice{{Message: chatMessage{Role: "assistant", Content: reply}}}})
+				}))
+				defer server.Close()
 
-			got, err := NewAIClient(server.URL, "key", "model", 0).GenerateDocument(context.Background(), "transcript", "")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got != tc.want {
-				t.Errorf("got %q, want %q", got, tc.want)
-			}
-			if !strings.Contains(prompt, `"Language: `) {
-				t.Errorf("prompt does not ask for the language line: %s", prompt)
-			}
-		})
+				got, err := run(NewAIClient(server.URL, "key", "model", 0))
+				if tc.wantErr {
+					// Writing on without the language is the bug, so it must not.
+					if err == nil || len(prompts) != 1 {
+						t.Fatalf("expected an error after detection, got %q, %v, %d calls", got, err, len(prompts))
+					}
+					return
+				}
+				if err != nil || got != "Leuchtturm" {
+					t.Fatalf("got %q, %v", got, err)
+				}
+				if len(prompts) != 2 || !strings.Contains(prompts[1], "The transcript language is German.") {
+					t.Errorf("detected language missing from the prompt: %q", prompts)
+				}
+			})
+		}
 	}
 }
 
