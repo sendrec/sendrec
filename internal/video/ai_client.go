@@ -18,6 +18,7 @@ type Chapter struct {
 }
 
 type SummaryResult struct {
+	Language string    `json:"language"`
 	Summary  string    `json:"summary"`
 	Chapters []Chapter `json:"chapters"`
 }
@@ -69,90 +70,13 @@ type chatResponse struct {
 	Choices []chatChoice `json:"choices"`
 }
 
-func (c *AIClient) GenerateSummary(ctx context.Context, transcript, language string) (*SummaryResult, error) {
-	prompt := summarySystemPrompt
-	if language != "" {
-		prompt += fmt.Sprintf("\nThe transcript language is %s. Write the summary and chapter titles in %s.", language, language)
-	}
-
+// chat sends one system and one user message and returns the reply's text.
+func (c *AIClient) chat(ctx context.Context, system, user string) (string, error) {
 	reqBody := chatRequest{
 		Model: c.model,
 		Messages: []chatMessage{
-			{Role: "system", Content: prompt},
-			{Role: "user", Content: transcript},
-		},
-	}
-
-	body, err := json.Marshal(reqBody)
-	if err != nil {
-		return nil, fmt.Errorf("marshal request: %w", err)
-	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/v1/chat/completions", bytes.NewReader(body))
-	if err != nil {
-		return nil, fmt.Errorf("create request: %w", err)
-	}
-
-	req.Header.Set("Content-Type", "application/json")
-	if c.apiKey != "" {
-		req.Header.Set("Authorization", "Bearer "+c.apiKey)
-	}
-
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("send request: %w", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	respBody, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, fmt.Errorf("read response: %w", err)
-	}
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("AI API returned status %d: %s", resp.StatusCode, string(respBody))
-	}
-
-	var chatResp chatResponse
-	if err := json.Unmarshal(respBody, &chatResp); err != nil {
-		return nil, fmt.Errorf("unmarshal response: %w", err)
-	}
-
-	if len(chatResp.Choices) == 0 {
-		return nil, fmt.Errorf("AI API returned empty choices")
-	}
-
-	content := chatResp.Choices[0].Message.Content
-	return parseSummaryJSON(content)
-}
-
-var errEmptySummary = errors.New("AI API returned an empty summary")
-
-func parseSummaryJSON(content string) (*SummaryResult, error) {
-	var result SummaryResult
-	if err := json.Unmarshal([]byte(stripMarkdownFences(content)), &result); err != nil {
-		return nil, fmt.Errorf("parse summary JSON: %w", err)
-	}
-	if strings.TrimSpace(result.Summary) == "" {
-		return nil, errEmptySummary
-	}
-
-	return &result, nil
-}
-
-const titleSystemPrompt = `Given this video transcript, generate a concise title (3-8 words) that captures the main topic. Return ONLY the title text, no quotes, no explanation. First identify the dominant language of the transcript, then write the title in that exact same language.`
-
-func (c *AIClient) GenerateTitle(ctx context.Context, transcript, language string) (string, error) {
-	prompt := titleSystemPrompt
-	if language != "" {
-		prompt += fmt.Sprintf("\nThe transcript language is %s. Write the title in %s.", language, language)
-	}
-
-	reqBody := chatRequest{
-		Model: c.model,
-		Messages: []chatMessage{
-			{Role: "system", Content: prompt},
-			{Role: "user", Content: transcript},
+			{Role: "system", Content: system},
+			{Role: "user", Content: user},
 		},
 	}
 
@@ -195,7 +119,79 @@ func (c *AIClient) GenerateTitle(ctx context.Context, transcript, language strin
 		return "", fmt.Errorf("AI API returned empty choices")
 	}
 
-	title := strings.TrimSpace(chatResp.Choices[0].Message.Content)
+	return chatResp.Choices[0].Message.Content, nil
+}
+
+const languageSystemPrompt = `Identify the dominant language of this video transcript from its own words. Return ONLY valid JSON with one field, "language": the name of the language in English (e.g. {"language": "English"}).`
+
+// detectLanguage names the transcript's language in English. Titles and
+// documents need it: asked to work the language out while writing, the model
+// often answered an English transcript in Spanish, French or German.
+func (c *AIClient) detectLanguage(ctx context.Context, transcript string) (string, error) {
+	if len(transcript) > 2000 {
+		transcript = transcript[:2000]
+	}
+	content, err := c.chat(ctx, languageSystemPrompt, transcript)
+	if err != nil {
+		return "", fmt.Errorf("detect language: %w", err)
+	}
+	var result struct {
+		Language string `json:"language"`
+	}
+	if err := json.Unmarshal([]byte(stripMarkdownFences(content)), &result); err != nil {
+		return "", fmt.Errorf("parse language JSON: %w", err)
+	}
+	if strings.TrimSpace(result.Language) == "" {
+		return "", errors.New("AI API returned no language")
+	}
+	return strings.TrimSpace(result.Language), nil
+}
+
+func (c *AIClient) GenerateSummary(ctx context.Context, transcript, language string) (*SummaryResult, error) {
+	prompt := summarySystemPrompt
+	if language != "" {
+		prompt += fmt.Sprintf("\nThe transcript language is %s. Write the summary and chapter titles in %s.", language, language)
+	}
+
+	content, err := c.chat(ctx, prompt, transcript)
+	if err != nil {
+		return nil, err
+	}
+
+	return parseSummaryJSON(content)
+}
+
+var errEmptySummary = errors.New("AI API returned an empty summary")
+
+func parseSummaryJSON(content string) (*SummaryResult, error) {
+	var result SummaryResult
+	if err := json.Unmarshal([]byte(stripMarkdownFences(content)), &result); err != nil {
+		return nil, fmt.Errorf("parse summary JSON: %w", err)
+	}
+	if strings.TrimSpace(result.Summary) == "" {
+		return nil, errEmptySummary
+	}
+
+	return &result, nil
+}
+
+const titleSystemPrompt = `Given this video transcript, generate a concise title (3-8 words) that captures the main topic. Return ONLY the title text, no quotes, no explanation.`
+
+func (c *AIClient) GenerateTitle(ctx context.Context, transcript, language string) (string, error) {
+	if language == "" {
+		var err error
+		if language, err = c.detectLanguage(ctx, transcript); err != nil {
+			return "", err
+		}
+	}
+	prompt := titleSystemPrompt + fmt.Sprintf("\nThe transcript language is %s. Write the title in %s.", language, language)
+
+	content, err := c.chat(ctx, prompt, transcript)
+	if err != nil {
+		return "", err
+	}
+
+	title := strings.TrimSpace(content)
 	if len(title) >= 2 && title[0] == '"' && title[len(title)-1] == '"' {
 		title = title[1 : len(title)-1]
 	}
@@ -215,68 +211,24 @@ Guidelines:
 - Group related content under clear headings
 - Include timestamps as references where helpful (e.g., "at 2:30")
 - End with a conclusions section listing 3-5 main points
-- Start with one line, "Language: " and the dominant language of the transcript, in English (e.g. "Language: German"). Decide it from the transcript's own words. Write EVERYTHING after it in exactly that language, including ALL headings, section titles, and bullet points — do not translate, do not mix languages, do not default to English
-- After the language line, return ONLY markdown, no explanations or meta-commentary`
+- Write EVERYTHING in the language of the transcript, including ALL headings, section titles, and bullet points — do not translate, do not mix languages
+- Return ONLY markdown, no explanations or meta-commentary`
 
 func (c *AIClient) GenerateDocument(ctx context.Context, transcript, language string) (string, error) {
-	prompt := documentSystemPrompt
-	if language != "" {
-		prompt += fmt.Sprintf("\n- The transcript language is %s. Write the entire document in %s.", language, language)
+	if language == "" {
+		var err error
+		if language, err = c.detectLanguage(ctx, transcript); err != nil {
+			return "", err
+		}
 	}
+	prompt := documentSystemPrompt + fmt.Sprintf("\n- The transcript language is %s. Write the entire document in %s.", language, language)
 
-	reqBody := chatRequest{
-		Model: c.model,
-		Messages: []chatMessage{
-			{Role: "system", Content: prompt},
-			{Role: "user", Content: transcript},
-		},
-	}
-
-	body, err := json.Marshal(reqBody)
+	content, err := c.chat(ctx, prompt, transcript)
 	if err != nil {
-		return "", fmt.Errorf("marshal request: %w", err)
+		return "", err
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/v1/chat/completions", bytes.NewReader(body))
-	if err != nil {
-		return "", fmt.Errorf("create request: %w", err)
-	}
-
-	req.Header.Set("Content-Type", "application/json")
-	if c.apiKey != "" {
-		req.Header.Set("Authorization", "Bearer "+c.apiKey)
-	}
-
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("send request: %w", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	respBody, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return "", fmt.Errorf("read response: %w", err)
-	}
-
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("AI API returned status %d: %s", resp.StatusCode, string(respBody))
-	}
-
-	var chatResp chatResponse
-	if err := json.Unmarshal(respBody, &chatResp); err != nil {
-		return "", fmt.Errorf("unmarshal response: %w", err)
-	}
-
-	if len(chatResp.Choices) == 0 {
-		return "", fmt.Errorf("AI API returned empty choices")
-	}
-
-	content := strings.TrimSpace(chatResp.Choices[0].Message.Content)
-	content = stripMarkdownFences(content)
-	if first, rest, _ := strings.Cut(content, "\n"); strings.HasPrefix(strings.TrimLeft(first, "*"), "Language:") {
-		content = strings.TrimSpace(rest)
-	}
-	return content, nil
+	return stripMarkdownFences(content), nil
 }
 
 func isAutoGeneratedTitle(title string) bool {

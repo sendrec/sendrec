@@ -46,7 +46,7 @@ func TestProcessNextDocument_Success(t *testing.T) {
 	mock.ExpectQuery(`UPDATE videos SET document_status = 'processing'`).
 		WillReturnRows(
 			pgxmock.NewRows([]string{"id", "transcript_json", "transcription_language", "media_version", "caption_identity"}).
-				AddRow("vid-1", transcriptJSON, "auto", 2, "source.vtt"),
+				AddRow("vid-1", transcriptJSON, "en", 2, "source.vtt"),
 		)
 
 	// Save document result

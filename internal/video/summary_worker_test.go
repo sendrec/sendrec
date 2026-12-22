@@ -93,7 +93,7 @@ func TestProcessNextSummary_ClaimsAndProcesses(t *testing.T) {
 	}
 	transcriptJSON, _ := json.Marshal(segments)
 
-	summaryJSON := `{"summary":"A test video.","chapters":[{"title":"Introduction","start":0},{"title":"Testing","start":10}]}`
+	summaryJSON := `{"language":"English","summary":"A test video.","chapters":[{"title":"Introduction","start":0},{"title":"Testing","start":10}]}`
 
 	callCount := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -102,6 +102,11 @@ func TestProcessNextSummary_ClaimsAndProcesses(t *testing.T) {
 		if callCount == 1 {
 			content = summaryJSON
 		} else {
+			var req chatRequest
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			if !strings.Contains(req.Messages[0].Content, "The transcript language is English.") {
+				t.Errorf("title prompt does not use the summary's language: %s", req.Messages[0].Content)
+			}
 			content = "Hello World Testing Patterns"
 		}
 		resp := chatResponse{
