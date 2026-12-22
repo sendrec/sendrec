@@ -215,8 +215,8 @@ Guidelines:
 - Group related content under clear headings
 - Include timestamps as references where helpful (e.g., "at 2:30")
 - End with a conclusions section listing 3-5 main points
-- First identify the dominant language of the transcript. Write EVERYTHING in that exact same language, including ALL headings, section titles, and bullet points — do not translate, do not mix languages, do not default to English
-- Return ONLY markdown, no explanations or meta-commentary`
+- Start with one line, "Language: " and the dominant language of the transcript, in English (e.g. "Language: German"). Decide it from the transcript's own words. Write EVERYTHING after it in exactly that language, including ALL headings, section titles, and bullet points — do not translate, do not mix languages, do not default to English
+- After the language line, return ONLY markdown, no explanations or meta-commentary`
 
 func (c *AIClient) GenerateDocument(ctx context.Context, transcript, language string) (string, error) {
 	prompt := documentSystemPrompt
@@ -273,6 +273,9 @@ func (c *AIClient) GenerateDocument(ctx context.Context, transcript, language st
 
 	content := strings.TrimSpace(chatResp.Choices[0].Message.Content)
 	content = stripMarkdownFences(content)
+	if first, rest, _ := strings.Cut(content, "\n"); strings.HasPrefix(strings.TrimLeft(first, "*"), "Language:") {
+		content = strings.TrimSpace(rest)
+	}
 	return content, nil
 }
 

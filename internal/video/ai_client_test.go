@@ -375,6 +375,39 @@ func TestGenerateDocument_StripsFences(t *testing.T) {
 	}
 }
 
+// The model names the language first so the rest follows it. That line is for the
+// model, not the reader.
+func TestGenerateDocument_LanguageLine(t *testing.T) {
+	for _, tc := range []struct{ name, reply, want string }{
+		{"stripped", "Language: English\n\n## Overview\n\nText.", "## Overview\n\nText."},
+		{"stripped when bold", "**Language:** English\n\n## Overview", "## Overview"},
+		{"stripped inside fences", "```markdown\nLanguage: English\n## Overview\n```", "## Overview"},
+		{"absent", "## Overview\n\nLanguage: a topic of the video.", "## Overview\n\nLanguage: a topic of the video."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var prompt string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var req chatRequest
+				_ = json.NewDecoder(r.Body).Decode(&req)
+				prompt = req.Messages[0].Content
+				_ = json.NewEncoder(w).Encode(chatResponse{Choices: []chatChoice{{Message: chatMessage{Role: "assistant", Content: tc.reply}}}})
+			}))
+			defer server.Close()
+
+			got, err := NewAIClient(server.URL, "key", "model", 0).GenerateDocument(context.Background(), "transcript", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != tc.want {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+			if !strings.Contains(prompt, `"Language: `) {
+				t.Errorf("prompt does not ask for the language line: %s", prompt)
+			}
+		})
+	}
+}
+
 func TestGenerateDocument_WithLanguage(t *testing.T) {
 	var receivedPrompt string
 
