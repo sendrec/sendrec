@@ -109,7 +109,7 @@ func (h *Handler) CreateTag(w http.ResponseWriter, r *http.Request) {
 		countQuery = `SELECT COUNT(*) FROM tags WHERE organization_id = $1`
 		countArgs = []any{orgID}
 	} else {
-		countQuery = `SELECT COUNT(*) FROM tags WHERE user_id = $1`
+		countQuery = `SELECT COUNT(*) FROM tags WHERE user_id = $1 AND organization_id IS NULL`
 		countArgs = []any{userID}
 	}
 

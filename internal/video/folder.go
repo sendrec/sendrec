@@ -100,7 +100,7 @@ func (h *Handler) CreateFolder(w http.ResponseWriter, r *http.Request) {
 		countQuery = `SELECT COUNT(*) FROM folders WHERE organization_id = $1`
 		countArgs = []any{orgID}
 	} else {
-		countQuery = `SELECT COUNT(*) FROM folders WHERE user_id = $1`
+		countQuery = `SELECT COUNT(*) FROM folders WHERE user_id = $1 AND organization_id IS NULL`
 		countArgs = []any{userID}
 	}
 
@@ -130,7 +130,7 @@ func (h *Handler) CreateFolder(w http.ResponseWriter, r *http.Request) {
 		insertArgs = []any{userID, orgIDArg, name}
 	} else {
 		insertQuery = `INSERT INTO folders (user_id, organization_id, name, position)
-		 VALUES ($1, $2, $3, (SELECT COALESCE(MAX(position), -1) + 1 FROM folders WHERE user_id = $1))
+		 VALUES ($1, $2, $3, (SELECT COALESCE(MAX(position), -1) + 1 FROM folders WHERE user_id = $1 AND organization_id IS NULL))
 		 RETURNING id, position, created_at`
 		insertArgs = []any{userID, orgIDArg, name}
 	}
