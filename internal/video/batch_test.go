@@ -317,7 +317,7 @@ func TestBatchSetTags_Success(t *testing.T) {
 		WillReturnRows(pgxmock.NewRows([]string{"count"}).AddRow(2))
 
 	// Verify all videos belong to user
-	mock.ExpectQuery(`SELECT id::text FROM videos WHERE id = ANY\(\$1\) AND user_id = \$2 AND status != 'deleted'`).
+	mock.ExpectQuery(`SELECT id::text FROM videos WHERE id = ANY\(\$1\) AND user_id = \$2 AND organization_id IS NULL AND status != 'deleted'`).
 		WithArgs(videoIDs, testUserID).
 		WillReturnRows(pgxmock.NewRows([]string{"id"}).AddRow("video-1").AddRow("video-2"))
 
@@ -395,7 +395,7 @@ func TestBatchSetTags_EmptyTagsClearsAll(t *testing.T) {
 	videoIDs := []string{"video-1", "video-2"}
 
 	// Verify all videos belong to user
-	mock.ExpectQuery(`SELECT id::text FROM videos WHERE id = ANY\(\$1\) AND user_id = \$2 AND status != 'deleted'`).
+	mock.ExpectQuery(`SELECT id::text FROM videos WHERE id = ANY\(\$1\) AND user_id = \$2 AND organization_id IS NULL AND status != 'deleted'`).
 		WithArgs(videoIDs, testUserID).
 		WillReturnRows(pgxmock.NewRows([]string{"id"}).AddRow("video-1").AddRow("video-2"))
 

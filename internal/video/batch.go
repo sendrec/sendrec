@@ -56,7 +56,7 @@ func (h *Handler) BatchDelete(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		batchDeleteQuery = `UPDATE videos SET status = 'deleted', updated_at = now()
-		 WHERE id = ANY($1) AND user_id = $2 AND status != 'deleted'
+		 WHERE id = ANY($1) AND user_id = $2 AND organization_id IS NULL AND status != 'deleted'
 		 RETURNING id, file_key, thumbnail_key, webcam_key, transcript_key, title`
 		batchDeleteArgs = []any{req.VideoIDs, userID}
 	}
@@ -145,7 +145,7 @@ func (h *Handler) BatchSetFolder(w http.ResponseWriter, r *http.Request) {
 			folderVerifyQuery = `SELECT id FROM folders WHERE id = $1 AND organization_id = $2`
 			folderVerifyArgs = []any{*req.FolderID, orgID}
 		} else {
-			folderVerifyQuery = `SELECT id FROM folders WHERE id = $1 AND user_id = $2`
+			folderVerifyQuery = `SELECT id FROM folders WHERE id = $1 AND user_id = $2 AND organization_id IS NULL`
 			folderVerifyArgs = []any{*req.FolderID, userID}
 		}
 
@@ -174,7 +174,7 @@ func (h *Handler) BatchSetFolder(w http.ResponseWriter, r *http.Request) {
 			folderArgs = []any{folderID, req.VideoIDs, userID, orgID}
 		}
 	} else {
-		folderQuery = `UPDATE videos SET folder_id = $1, updated_at = now() WHERE id = ANY($2) AND user_id = $3 AND status != 'deleted'`
+		folderQuery = `UPDATE videos SET folder_id = $1, updated_at = now() WHERE id = ANY($2) AND user_id = $3 AND organization_id IS NULL AND status != 'deleted'`
 		folderArgs = []any{folderID, req.VideoIDs, userID}
 	}
 
@@ -223,7 +223,7 @@ func (h *Handler) BatchSetTags(w http.ResponseWriter, r *http.Request) {
 			tagVerifyQuery = `SELECT COUNT(*) FROM tags WHERE id = ANY($1) AND organization_id = $2`
 			tagVerifyArgs = []any{req.TagIDs, orgID}
 		} else {
-			tagVerifyQuery = `SELECT COUNT(*) FROM tags WHERE id = ANY($1) AND user_id = $2`
+			tagVerifyQuery = `SELECT COUNT(*) FROM tags WHERE id = ANY($1) AND user_id = $2 AND organization_id IS NULL`
 			tagVerifyArgs = []any{req.TagIDs, userID}
 		}
 
@@ -251,7 +251,7 @@ func (h *Handler) BatchSetTags(w http.ResponseWriter, r *http.Request) {
 			verifyArgs = []any{req.VideoIDs, userID, orgID}
 		}
 	} else {
-		verifyQuery = `SELECT id::text FROM videos WHERE id = ANY($1) AND user_id = $2 AND status != 'deleted'`
+		verifyQuery = `SELECT id::text FROM videos WHERE id = ANY($1) AND user_id = $2 AND organization_id IS NULL AND status != 'deleted'`
 		verifyArgs = []any{req.VideoIDs, userID}
 	}
 
