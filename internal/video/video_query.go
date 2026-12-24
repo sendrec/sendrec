@@ -235,9 +235,9 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 
 	folderFilter := r.URL.Query().Get("folder_id")
 	if folderFilter == "unfiled" {
-		baseQuery += " AND v.folder_id IS NULL"
+		baseQuery += " AND f.id IS NULL"
 	} else if folderFilter != "" {
-		baseQuery += fmt.Sprintf(` AND v.folder_id = $%d`, paramIdx)
+		baseQuery += fmt.Sprintf(` AND f.id = $%d`, paramIdx)
 		args = append(args, folderFilter)
 		paramIdx++
 	}
@@ -297,7 +297,7 @@ func scopedVideosQuery(ctx context.Context) (string, []any) {
 		    v.thumbnail_key, v.share_password, v.comment_mode,
 		    (SELECT COUNT(*) FROM video_comments vc WHERE vc.video_id = v.id) AS comment_count,
 		    v.transcript_status, v.view_notification, v.download_enabled, v.cta_text, v.cta_url, v.email_gate_enabled, v.summary_status, v.document_status,
-		    v.suggested_title, v.folder_id, v.transcription_language, v.noise_reduction, v.pinned, NULLIF(concat_ws(' ', v.capture_warning, v.processing_error), ''),
+		    v.suggested_title, f.id AS folder_id, v.transcription_language, v.noise_reduction, v.pinned, NULLIF(concat_ws(' ', v.capture_warning, v.processing_error), ''),
 		    COALESCE((SELECT json_agg(json_build_object('id', t.id, 'name', t.name, 'color', t.color) ORDER BY t.name)
 		      FROM video_tags vt JOIN tags t ON t.id = vt.tag_id
 		      WHERE vt.video_id = v.id
@@ -307,6 +307,9 @@ func scopedVideosQuery(ctx context.Context) (string, []any) {
 		      WHERE pv.video_id = v.id), '[]'::json) AS playlists_json,
 		    v.transcript_hidden
 		 FROM videos v
+		 LEFT JOIN folders f ON f.id = v.folder_id
+		   AND f.organization_id IS NOT DISTINCT FROM v.organization_id
+		   AND (v.organization_id IS NOT NULL OR f.user_id = v.user_id)
 		 WHERE v.status != 'deleted'`
 
 	if orgID := auth.OrgIDFromContext(ctx); orgID != "" {
