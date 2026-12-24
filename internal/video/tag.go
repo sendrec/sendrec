@@ -33,7 +33,9 @@ func (h *Handler) ListTags(w http.ResponseWriter, r *http.Request) {
 	userID := auth.UserIDFromContext(r.Context())
 
 	query := `SELECT t.id, t.name, t.color, t.created_at,
-		        (SELECT COUNT(*) FROM video_tags vt JOIN videos v ON v.id = vt.video_id WHERE vt.tag_id = t.id AND v.status != 'deleted') AS video_count
+		        (SELECT COUNT(*) FROM video_tags vt JOIN videos v ON v.id = vt.video_id
+		         WHERE vt.tag_id = t.id AND v.status != 'deleted'
+		           AND v.organization_id IS NOT DISTINCT FROM t.organization_id) AS video_count
 		 FROM tags t
 		 WHERE 1=1`
 	args := []any{}
@@ -44,7 +46,7 @@ func (h *Handler) ListTags(w http.ResponseWriter, r *http.Request) {
 		query += fmt.Sprintf(` AND t.organization_id = $%d`, paramIdx)
 		args = append(args, orgID)
 	} else {
-		query += fmt.Sprintf(` AND t.user_id = $%d`, paramIdx)
+		query += fmt.Sprintf(` AND t.user_id = $%d AND t.organization_id IS NULL`, paramIdx)
 		args = append(args, userID)
 	}
 
@@ -213,7 +215,7 @@ func (h *Handler) UpdateTag(w http.ResponseWriter, r *http.Request) {
 			strings.Join(setClauses, ", "), paramIdx, paramIdx+1)
 		args = append(args, tagID, orgID)
 	} else {
-		query = fmt.Sprintf("UPDATE tags SET %s WHERE id = $%d AND user_id = $%d",
+		query = fmt.Sprintf("UPDATE tags SET %s WHERE id = $%d AND user_id = $%d AND organization_id IS NULL",
 			strings.Join(setClauses, ", "), paramIdx, paramIdx+1)
 		args = append(args, tagID, userID)
 	}
@@ -247,7 +249,7 @@ func (h *Handler) DeleteTag(w http.ResponseWriter, r *http.Request) {
 		deleteQuery = `DELETE FROM tags WHERE id = $1 AND organization_id = $2`
 		deleteArgs = []any{tagID, orgID}
 	} else {
-		deleteQuery = `DELETE FROM tags WHERE id = $1 AND user_id = $2`
+		deleteQuery = `DELETE FROM tags WHERE id = $1 AND user_id = $2 AND organization_id IS NULL`
 		deleteArgs = []any{tagID, userID}
 	}
 
@@ -297,7 +299,7 @@ func (h *Handler) SetVideoTags(w http.ResponseWriter, r *http.Request) {
 		videoVerifyQuery = `SELECT id FROM videos WHERE id = $1 AND organization_id = $2 AND status != 'deleted'`
 		videoVerifyArgs = []any{videoID, orgID}
 	} else {
-		videoVerifyQuery = `SELECT id FROM videos WHERE id = $1 AND user_id = $2 AND status != 'deleted'`
+		videoVerifyQuery = `SELECT id FROM videos WHERE id = $1 AND user_id = $2 AND organization_id IS NULL AND status != 'deleted'`
 		videoVerifyArgs = []any{videoID, userID}
 	}
 
@@ -319,7 +321,7 @@ func (h *Handler) SetVideoTags(w http.ResponseWriter, r *http.Request) {
 			tagVerifyQuery = `SELECT COUNT(*) FROM tags WHERE id = ANY($1) AND organization_id = $2`
 			tagVerifyArgs = []any{req.TagIDs, orgID}
 		} else {
-			tagVerifyQuery = `SELECT COUNT(*) FROM tags WHERE id = ANY($1) AND user_id = $2`
+			tagVerifyQuery = `SELECT COUNT(*) FROM tags WHERE id = ANY($1) AND user_id = $2 AND organization_id IS NULL`
 			tagVerifyArgs = []any{req.TagIDs, userID}
 		}
 

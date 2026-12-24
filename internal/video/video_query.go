@@ -244,7 +244,11 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 
 	tagFilter := r.URL.Query().Get("tag_id")
 	if tagFilter != "" {
-		baseQuery += fmt.Sprintf(` AND EXISTS (SELECT 1 FROM video_tags vt WHERE vt.video_id = v.id AND vt.tag_id = $%d)`, paramIdx)
+		baseQuery += fmt.Sprintf(` AND EXISTS (
+			SELECT 1 FROM video_tags vt JOIN tags t ON t.id = vt.tag_id
+			WHERE vt.video_id = v.id AND vt.tag_id = $%d
+			  AND t.organization_id IS NOT DISTINCT FROM v.organization_id
+		)`, paramIdx)
 		args = append(args, tagFilter)
 		paramIdx++
 	}
@@ -296,7 +300,8 @@ func scopedVideosQuery(ctx context.Context) (string, []any) {
 		    v.suggested_title, v.folder_id, v.transcription_language, v.noise_reduction, v.pinned, NULLIF(concat_ws(' ', v.capture_warning, v.processing_error), ''),
 		    COALESCE((SELECT json_agg(json_build_object('id', t.id, 'name', t.name, 'color', t.color) ORDER BY t.name)
 		      FROM video_tags vt JOIN tags t ON t.id = vt.tag_id
-		      WHERE vt.video_id = v.id), '[]'::json) AS tags_json,
+		      WHERE vt.video_id = v.id
+		        AND t.organization_id IS NOT DISTINCT FROM v.organization_id), '[]'::json) AS tags_json,
 		    COALESCE((SELECT json_agg(json_build_object('id', p.id, 'title', p.title) ORDER BY p.title)
 		      FROM playlist_videos pv JOIN playlists p ON p.id = pv.playlist_id
 		      WHERE pv.video_id = v.id), '[]'::json) AS playlists_json,
