@@ -1,6 +1,8 @@
 package video
 
 import (
+	"bytes"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -33,6 +35,50 @@ func TestPersonalFolderAndTagListsDB(t *testing.T) {
 	getJSONAs(t, user, "/api/tags", "/api/tags", h.ListTags, &tags)
 	if len(tags) != 1 || tags[0].ID != tag || tags[0].VideoCount != 1 {
 		t.Errorf("want only the personal tag with one video, got %+v", tags)
+	}
+}
+
+func TestPersonalVideoTagsDB_LegacyWorkspaceTagDoesNotBlockEdits(t *testing.T) {
+	pool := accountDB(t)
+	user, org := seedUserAndOrg(t, pool)
+	video := seedVideo(t, pool, user, nil, "personal")
+	home := mustID(t, pool, `INSERT INTO tags (user_id, name) VALUES ($1, 'Home') RETURNING id`, user)
+	team := mustID(t, pool, `INSERT INTO tags (user_id, organization_id, name) VALUES ($1, $2, 'Team') RETURNING id`, user, org)
+	mustExec(t, pool, `INSERT INTO video_tags (video_id, tag_id) VALUES ($1, $2), ($1, $3)`, video, home, team)
+
+	h := NewHandler(pool, &mockStorage{}, testBaseURL, 0, 0, 0, 0, testHMACSecret, false)
+	var items []listItem
+	getJSONAs(t, user, "/api/videos", "/api/videos?tag_id="+home, h.List, &items)
+	if len(items) != 1 || len(items[0].Tags) != 1 || items[0].Tags[0].ID != home {
+		t.Errorf("want only the personal tag in the list, got %+v", items)
+	}
+	getJSONAs(t, user, "/api/videos", "/api/videos?tag_id="+team, h.List, &items)
+	if len(items) != 0 {
+		t.Error("workspace tag matched a personal video")
+	}
+
+	var detail listItem
+	getJSONAs(t, user, "/api/videos/{id}", "/api/videos/"+video, h.Get, &detail)
+	if len(detail.Tags) != 1 || detail.Tags[0].ID != home {
+		t.Errorf("want only the personal tag in video detail, got %+v", detail.Tags)
+	}
+
+	// Video Detail sends all remaining IDs when the user toggles off Home.
+	remaining := []string{}
+	for _, tag := range detail.Tags {
+		if tag.ID != home {
+			remaining = append(remaining, tag.ID)
+		}
+	}
+	body, err := json.Marshal(setVideoTagsRequest{TagIDs: remaining})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := withURLParam(httptest.NewRequest(http.MethodPut, "/", bytes.NewReader(body)), "id", video)
+	rec := httptest.NewRecorder()
+	h.SetVideoTags(rec, req.WithContext(auth.ContextWithUserID(req.Context(), user)))
+	if rec.Code != http.StatusNoContent || exists(t, pool, `SELECT 1 FROM video_tags WHERE video_id = $1`, video) {
+		t.Errorf("clearing personal tags failed: %d %s", rec.Code, rec.Body)
 	}
 }
 
