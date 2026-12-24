@@ -30,7 +30,9 @@ func (h *Handler) ListFolders(w http.ResponseWriter, r *http.Request) {
 	userID := auth.UserIDFromContext(r.Context())
 
 	query := `SELECT f.id, f.name, f.position, f.created_at,
-		        (SELECT COUNT(*) FROM videos v WHERE v.folder_id = f.id AND v.status != 'deleted') AS video_count
+		        (SELECT COUNT(*) FROM videos v
+		         WHERE v.folder_id = f.id AND v.status != 'deleted'
+		           AND v.organization_id IS NOT DISTINCT FROM f.organization_id) AS video_count
 		 FROM folders f
 		 WHERE 1=1`
 	args := []any{}
@@ -41,7 +43,7 @@ func (h *Handler) ListFolders(w http.ResponseWriter, r *http.Request) {
 		query += fmt.Sprintf(` AND f.organization_id = $%d`, paramIdx)
 		args = append(args, orgID)
 	} else {
-		query += fmt.Sprintf(` AND f.user_id = $%d`, paramIdx)
+		query += fmt.Sprintf(` AND f.user_id = $%d AND f.organization_id IS NULL`, paramIdx)
 		args = append(args, userID)
 	}
 
@@ -207,7 +209,7 @@ func (h *Handler) UpdateFolder(w http.ResponseWriter, r *http.Request) {
 			strings.Join(setClauses, ", "), paramIdx, paramIdx+1)
 		args = append(args, folderID, orgID)
 	} else {
-		query = fmt.Sprintf("UPDATE folders SET %s WHERE id = $%d AND user_id = $%d",
+		query = fmt.Sprintf("UPDATE folders SET %s WHERE id = $%d AND user_id = $%d AND organization_id IS NULL",
 			strings.Join(setClauses, ", "), paramIdx, paramIdx+1)
 		args = append(args, folderID, userID)
 	}
@@ -241,7 +243,7 @@ func (h *Handler) DeleteFolder(w http.ResponseWriter, r *http.Request) {
 		deleteQuery = `DELETE FROM folders WHERE id = $1 AND organization_id = $2`
 		deleteArgs = []any{folderID, orgID}
 	} else {
-		deleteQuery = `DELETE FROM folders WHERE id = $1 AND user_id = $2`
+		deleteQuery = `DELETE FROM folders WHERE id = $1 AND user_id = $2 AND organization_id IS NULL`
 		deleteArgs = []any{folderID, userID}
 	}
 
@@ -282,7 +284,7 @@ func (h *Handler) SetVideoFolder(w http.ResponseWriter, r *http.Request) {
 			folderVerifyQuery = `SELECT id FROM folders WHERE id = $1 AND organization_id = $2`
 			folderVerifyArgs = []any{*req.FolderID, orgID}
 		} else {
-			folderVerifyQuery = `SELECT id FROM folders WHERE id = $1 AND user_id = $2`
+			folderVerifyQuery = `SELECT id FROM folders WHERE id = $1 AND user_id = $2 AND organization_id IS NULL`
 			folderVerifyArgs = []any{*req.FolderID, userID}
 		}
 
@@ -305,7 +307,7 @@ func (h *Handler) SetVideoFolder(w http.ResponseWriter, r *http.Request) {
 		updateQuery = `UPDATE videos SET folder_id = $1 WHERE id = $2 AND organization_id = $3 AND status != 'deleted'`
 		updateArgs = []any{folderID, videoID, orgID}
 	} else {
-		updateQuery = `UPDATE videos SET folder_id = $1 WHERE id = $2 AND user_id = $3 AND status != 'deleted'`
+		updateQuery = `UPDATE videos SET folder_id = $1 WHERE id = $2 AND user_id = $3 AND organization_id IS NULL AND status != 'deleted'`
 		updateArgs = []any{folderID, videoID, userID}
 	}
 
