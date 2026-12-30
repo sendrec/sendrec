@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -126,6 +128,53 @@ func TestBuildCompositeArgs_EncodesH264ForEveryInput(t *testing.T) {
 		if i := slices.Index(args, "-c:a"); i < 0 || args[i+1] != "aac" {
 			t.Errorf("%s: want AAC audio, got %v", in, args)
 		}
+	}
+}
+
+func TestCompositeKeepsWebcamMotionDuringScreenGap(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("ffmpeg not installed locally")
+	}
+
+	runFFmpeg := func(args ...string) []byte {
+		t.Helper()
+		cmd := exec.Command("ffmpeg", append([]string{"-nostdin", "-loglevel", "error"}, args...)...)
+		var stderr strings.Builder
+		cmd.Stderr = &stderr
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("ffmpeg failed: %v: %s", err, stderr.String())
+		}
+		return out
+	}
+
+	dir := t.TempDir()
+	screen := filepath.Join(dir, "screen.webm")
+	webcam := filepath.Join(dir, "webcam.webm")
+	output := filepath.Join(dir, "composite.mp4")
+	runFFmpeg("-f", "lavfi", "-i", "color=black:size=320x240:rate=30:duration=3",
+		"-f", "lavfi", "-i", "sine=frequency=440:duration=3",
+		"-vf", "select='not(between(t,0.5,1.9))'", "-fps_mode", "vfr",
+		"-c:v", "libvpx-vp9", "-c:a", "libopus", screen)
+	// Encode a different gray level in every webcam frame so repeated frames
+	// can be detected even though the final output always reports 60 fps.
+	runFFmpeg("-f", "lavfi", "-i", "nullsrc=size=320x240:rate=30:duration=3,geq=lum='32+2*N':cb=128:cr=128",
+		"-c:v", "libvpx-vp9", webcam)
+	runFFmpeg(buildCompositeArgs(screen, webcam, output)...)
+
+	const frameBytes = 4 // One cropped 2×2 grayscale sample inside the webcam overlay.
+	pixels := runFFmpeg("-i", output, "-vf", "crop=2:2:160:100,format=gray",
+		"-c:v", "rawvideo", "-threads", "1", "-fps_mode", "passthrough", "-f", "rawvideo", "-")
+	if frames := len(pixels) / frameBytes; frames < 179 || frames > 181 {
+		t.Fatalf("got %d output frames, want 3 seconds at 60 fps within one frame", frames)
+	}
+	// Sample from 0.6 to 1.8 seconds, entirely inside the screen gap.
+	levels := make(map[byte]bool)
+	for frame := 36; frame < 108; frame++ {
+		levels[pixels[frame*frameBytes]] = true
+	}
+	if got := len(levels); got < 34 {
+		t.Errorf("got %d distinct webcam frames during screen gap, want nearly all 36", got)
 	}
 }
 
