@@ -41,14 +41,16 @@ var probeVideoInfo = func(ctx context.Context, path string) (frames int, info st
 // MP4 afterwards; long recordings ran past the job timeout and were published
 // without the webcam. #279.
 func buildCompositeArgs(screenPath, webcamPath, outputPath string) []string {
-	// PiP filter: scale webcam, add border, normalize timestamps.
-	// setpts=PTS-STARTPTS normalizes webcam timestamps to start at 0.
-	pipSetup := "[1:v]setpts=PTS-STARTPTS,scale=240:-1,pad=iw+8:ih+8:(ow-iw)/2:(oh-ih)/2:color=black@0.3[pip]"
+	// Snap webcam timestamps to the same 30 fps grid as the screen. Rounded
+	// WebM timestamps can otherwise make overlay reuse an older webcam frame.
+	pipSetup := "[1:v]setpts=PTS-STARTPTS,scale=240:-1,pad=iw+8:ih+8:(ow-iw)/2:(oh-ih)/2:color=black@0.3,fps=30[pip]"
 
 	// Scale the screen DOWN first, then overlay PiP on top.
 	// This ensures the PiP is sized relative to the output resolution,
 	// not the original (which may be high-DPI, e.g. 3242x2626).
-	filterComplex := "[0:v]scale='min(1920,iw)':'min(1080,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2[screen];" +
+	// Fill timestamp gaps on the primary input so overlay can advance the
+	// webcam while the screen is static. The output -r only sees the composite.
+	filterComplex := "[0:v]scale='min(1920,iw)':'min(1080,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2,fps=30[screen];" +
 		pipSetup + ";[screen][pip]overlay=W-w-20:H-h-20[vout]"
 	args := append(globalThreads(), inputThreads()...)
 	args = append(args, "-i", screenPath)
